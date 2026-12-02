@@ -53,3 +53,11 @@ The final local update adds tests that immediately close an open photo view when
 A cached offline lease is retained on a Firebase token-refresh network failure, while an explicitly disabled or invalid account clears that lease. This transport distinction has its own native-client adapter test.
 
 The user confirmed that no HTTPS server currently exists. A Render Free review template and hosting review are prepared under track-gateway. No hosting account or service has been provisioned. Current provider limits must be verified in the provider dialog because its documentation pages returned HTTP 403 in this environment.
+
+## Remaining operational acceptance work
+
+A user-facing resolution flow for conflicting Container Track edits is still pending. Conflicts and later dependent edits remain durable and blocked instead of replacing another device's changes. The current sync implementation protects data and reports a conflict, while the reconciliation UI still needs implementation.
+
+The 360-degree warehouse links currently use the inventory and journal already loaded by ZeroStock; the journal is limited to its current 200-movement window. A complete historical KT lookup beyond that window is pending.
+
+Real Android camera/OCR, notification behavior across restart and account changes, Android Filesystem import, and handoff to mail/Teams still require hardware acceptance. Server identity and attestation adapters are wired to the official SDKs, but a live enrolled Android proof and a hosted TLS endpoint have not been exercised. Photo-byte transfer between devices remains outside the implemented metadata sync.
