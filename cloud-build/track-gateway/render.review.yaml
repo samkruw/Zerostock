@@ -1,0 +1,21 @@
+# Review template. Apply explicitly after account, credential and plan approval.
+services:
+  - type: web
+    name: zerostock-track-v6-test
+    runtime: node
+    plan: free
+    branch: feat/v6-container-track-integration
+    autoDeploy: false
+    buildCommand: npm ci --prefix cloud-build/track-gateway --no-audit --no-fund
+    startCommand: cd cloud-build/track-gateway && npm start
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: TRACK_PROJECT_ID
+        value: zerostock-c5f5f
+      - key: TRACK_DATABASE_URL
+        value: https://zerostock-c5f5f-default-rtdb.europe-west1.firebasedatabase.app
+      - key: TRACK_BIND_HOST
+        value: 0.0.0.0
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        sync: false

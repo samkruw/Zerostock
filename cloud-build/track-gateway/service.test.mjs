@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {serverConfiguration} from './configuration.mjs';
 import assert from 'node:assert/strict';
 import {createTrackService} from './service.mjs';
 import {requestHash,appPackage,checkAttestation} from './policy.mjs';
@@ -136,4 +137,13 @@ test('Firebase internal callback retries stay idempotent while a new HTTP replay
   assert.deepEqual(await t.execute(request),{revision:1});
   assert.equal(Object.keys(t.state().events).length,1);
   await assert.rejects(t.execute(request),{status:409});
+});
+
+test('server configuration supports the existing European database and rejects credential-bearing URLs',()=>{
+  const base={TRACK_PROJECT_ID:'zerostock-c5f5f',TRACK_DATABASE_URL:'https://zerostock-c5f5f-default-rtdb.europe-west1.firebasedatabase.app'};
+  assert.equal(serverConfiguration(base).databaseURL,base.TRACK_DATABASE_URL+'/');
+  for(const url of ['http://example.com','https://user:secret@test.firebaseio.com','https://test.firebaseio.com?token=value','https://test.firebaseio.com.evil.invalid']){
+    assert.throws(()=>serverConfiguration({...base,TRACK_DATABASE_URL:url}));
+  }
+  assert.throws(()=>serverConfiguration({...base,FIREBASE_DATABASE_EMULATOR_HOST:'127.0.0.1:9000'}));
 });

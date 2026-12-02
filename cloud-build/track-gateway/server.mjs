@@ -7,13 +7,9 @@ import {createTrackService} from './service.mjs';
 import {createFirebaseRepository} from './repository.mjs';
 import {createHttpHandler} from './http.mjs';
 import {appPackage,fail} from './policy.mjs';
+import {serverConfiguration} from './configuration.mjs';
 
-const projectId=process.env.TRACK_PROJECT_ID;
-const databaseURL=process.env.TRACK_DATABASE_URL;
-const port=Number(process.env.PORT||8787);
-if(!projectId||!databaseURL||!/^https:\/\/[a-z0-9-]+\.(?:firebasedatabase\.app|firebaseio\.com)\/?$/.test(databaseURL)||
-   !Number.isInteger(port)||port<1||port>65535)throw Error('Configure TRACK_PROJECT_ID, TRACK_DATABASE_URL and PORT.');
-if(process.env.FIREBASE_DATABASE_EMULATOR_HOST||process.env.FIREBASE_AUTH_EMULATOR_HOST)throw Error('Production adapter cannot use emulator environment overrides.');
+const {projectId,databaseURL,port,host}=serverConfiguration(process.env);
 const app=initializeApp({credential:applicationDefault(),projectId,databaseURL});
 const database=getDatabase(app);
 const google=new GoogleAuth({scopes:['https://www.googleapis.com/auth/playintegrity']});
@@ -43,4 +39,4 @@ const service=createTrackService({
 const server=createServer(createHttpHandler(service));
 server.requestTimeout=30000;server.headersTimeout=15000;
 server.setTimeout(30000,socket=>socket.destroy());
-server.listen(port,process.env.TRACK_BIND_HOST||'127.0.0.1',()=>console.log('Container Track gateway started.'));
+server.listen(port,host,()=>console.log('Container Track gateway started.'));
