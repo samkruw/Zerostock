@@ -79,7 +79,19 @@ jobs:
           npm ci --prefix cloud-build/rules-tests --no-audit --no-fund
           cd cloud-build/rules-tests
           cp ../overrides/database.rules.json database.rules.json
-          npx firebase emulators:exec --project demo-zerostock-articles --only database --non-interactive 'node --experimental-sqlite --test ../track-gateway/firebase.test.mjs'
+          if npx firebase emulators:exec --project demo-zerostock-articles --only database --non-interactive 'node --experimental-sqlite --test ../track-gateway/firebase.test.mjs' > "$RUNNER_TEMP/gateway-emulator.log" 2>&1; then
+            echo '::notice::Gateway two-device Firebase transaction tests passed.'
+          else
+            python3 - <<'PYLOG'
+          import os
+          from pathlib import Path
+          lines=Path(os.environ['RUNNER_TEMP'],'gateway-emulator.log').read_text().splitlines()
+          detail='\n'.join(lines[-70:])
+          detail=detail.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+          print('::error::Gateway emulator test failed. Demo-project diagnostics. '+detail)
+          PYLOG
+            exit 1
+          fi
       - name: Stage Android-exclusive assets and verify feature tests
         if: env.V6_TEST == 'true'
         working-directory: ${{ env.ZS_SRC }}
