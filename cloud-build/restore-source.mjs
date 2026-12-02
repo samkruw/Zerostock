@@ -13,8 +13,9 @@ if (!process.argv[2] || destination === repository ||
     (fs.existsSync(destination) && fs.readdirSync(destination).length)) {
   throw new Error('Supply a new or empty build directory; existing source is never overwritten.');
 }
-if (!/^5\.(?:[1-9]\d*)\.(?:0|[1-9]\d*)(?:-rc\.[1-9]\d*)?$/.test(version)) {
-  throw new Error('Feature source requires a 5.1.0-or-later 5.x release.');
+const androidTrack = /^6\.0\.0-beta\.[1-9]\d*$/.test(version);
+if (!androidTrack && !/^5\.(?:[1-9]\d*)\.(?:0|[1-9]\d*)(?:-rc\.[1-9]\d*)?$/.test(version)) {
+  throw new Error('Feature source requires a supported 5.x release or 6.0.0-beta.N.');
 }
 const data = Buffer.from(fs.readdirSync(cloud).filter(n => /^source\.b64\.\d+$/.test(n))
   .sort().map(n => fs.readFileSync(path.join(cloud,n),'utf8')).join(''), 'base64');
@@ -66,6 +67,16 @@ try {
   if (fs.existsSync(path.join(destination,'scripts/test-offline-articles.mjs'))) {
     pkg.scripts['test:offline-articles']='node --experimental-sqlite --test scripts/test-offline-articles.mjs';
     pkg.scripts['test:all']+=' && npm run test:offline-articles';
+  }
+  if (androidTrack) {
+    fs.cpSync(path.join(cloud,'android-track'),path.join(destination,'android-track'),{recursive:true});
+    fs.copyFileSync(path.join(cloud,'stage-android.mjs'),path.join(destination,'scripts/stage-android.mjs'));
+    pkg.scripts['track:android']='node scripts/stage-android.mjs';
+    pkg.scripts['android:prepare']=pkg.scripts['android:prepare'].replace('npm run web:build','npm run web:build && npm run track:android');
+    const configFile=path.join(destination,'capacitor.config.json');
+    const config=JSON.parse(fs.readFileSync(configFile,'utf8'));
+    config.webDir='www-android';
+    fs.writeFileSync(configFile,JSON.stringify(config,null,2)+'\n');
   }
   fs.writeFileSync(pkgFile,JSON.stringify(pkg,null,2)+'\n');
   const copyFile = path.join(destination,'scripts/copy-web-assets.mjs');

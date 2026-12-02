@@ -1,0 +1,96 @@
+import {Capacitor,registerPlugin} from '@capacitor/core';
+import {Filesystem,Directory} from '@capacitor/filesystem';
+import {Share} from '@capacitor/share';
+import {LocalNotifications} from '@capacitor/local-notifications';
+import {createWorkbook} from './workbook.mjs';
+import {galleryEntries} from './workflow.mjs';
+const native=registerPlugin('TrackMedia');
+async function base64(blob){
+  const bytes=new Uint8Array(await blob.arrayBuffer());
+  let text='';for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));
+  return btoa(text);
+}
+function component(value){return encodeURIComponent(String(value)).replaceAll('.','%2E');}
+export function createMedia({uid,isCurrent,approve}){
+  const urls=new Set();
+  function current(){if(!isCurrent()||Capacitor.getPlatform()!=='android')throw Error('Android-Sitzung beendet.');}
+  async function permit(p){current();await approve(p);current();}
+  async function save(blob,path){
+    await permit('photos');
+    const data=await base64(blob);current();
+    await Filesystem.writeFile({path,directory:Directory.Data,data,recursive:true});
+    current();return {path,type:blob.type,size:blob.size,capturedAt:Date.now()};
+  }
+  async function read(photo){
+    await permit('photos');
+    const prefix='container-track/'+component(uid)+'/';
+    if(typeof photo?.path!=='string'||!photo.path.startsWith(prefix)||photo.path.includes('..'))throw Error('Ungültiger Fotopfad.');
+    const {data}=await Filesystem.readFile({path:photo.path,directory:Directory.Data});current();
+    const bytes=Uint8Array.from(atob(data),ch=>ch.charCodeAt(0));
+    return new Blob([bytes],{type:photo.type||'image/jpeg'});
+  }
+  async function describePhoto(blob){
+    const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))].map(v=>v.toString(16).padStart(2,'0')).join('');
+    return {path:'container-track/'+component(uid)+'/photos/'+hash+'.jpg',type:blob.type,size:blob.size,capturedAt:0};
+  }
+  async function importPhoto({blob}){
+    const descriptor=await describePhoto(blob);
+    await save(blob,descriptor.path);
+    return descriptor;
+  }
+  return {
+    async capturePhoto(){
+      await permit('photos');
+      const capture=await native.capture();current();
+      try{
+        const response=await fetch(Capacitor.convertFileSrc(capture.uri));
+        if(!response.ok)throw Error('Foto konnte nicht gelesen werden.');
+        return {...await importPhoto({blob:await response.blob()}),capturedAt:Date.now()};
+      }finally{await native.releaseCapture({name:capture.name});}
+    },
+    importPhoto, describePhoto,
+    async saveMigrationBackup(file){
+      await permit('import');
+      const data=await base64(file);current();
+      await Filesystem.writeFile({path:'container-track/'+component(uid)+'/backups/'+Date.now()+'.ctbackup',directory:Directory.Data,data,recursive:true});
+      current();
+    },
+    async preview(photo){
+      const blob=await read(photo);current();
+      const url=URL.createObjectURL(blob);urls.add(url);return url;
+    },
+    async recognizePlate(){await permit('photos');const result=await native.capture({ocr:true});current();return result.text||'';},
+    async exportJob(job){
+      await permit('export');
+      const root='container-track-share/'+crypto.randomUUID();
+      const book=await createWorkbook(job);
+      const files=[];
+      async function attachment(blob,name){
+        current();const path=root+'/'+name;
+        await Filesystem.writeFile({path,directory:Directory.Cache,data:await base64(blob),recursive:true});
+        const result=await Filesystem.getUri({path,directory:Directory.Cache});files.push(result.uri);
+      }
+      await attachment(book,component(job.kt)+'.xlsx');
+      for(const entry of galleryEntries(job)){
+        await attachment(await read(entry.photo),component(entry.container.number)+'-'+String(entry.ordinal).padStart(2,'0')+'.jpg');
+      }
+      await permit('export');
+      await Share.share({title:job.kt,files,dialogTitle:'Auftrag teilen'});
+    },
+    async scheduleLogger(timer){
+      await permit('write');
+      let permission=await LocalNotifications.checkPermissions();
+      if(permission.display!=='granted')permission=await LocalNotifications.requestPermissions();
+      if(permission.display!=='granted')throw Error('Benachrichtigungen bitte in Android erlauben.');
+      let id=0;for(const char of timer.id)id=(id*31+char.charCodeAt(0))>>>0;
+      await LocalNotifications.schedule({notifications:[{id:1000000000+id%1000000000,title:'Container Track · Logger',body:timer.reference||timer.kt,
+        schedule:{at:new Date(Math.max(Date.now()+1000,timer.dueAt))},extra:{uid,trackTimerId:timer.id}}]});
+    },
+    async cancelLogger(timer){
+      await permit('write');let id=0;for(const char of timer.id)id=(id*31+char.charCodeAt(0))>>>0;
+      await LocalNotifications.cancel({notifications:[{id:1000000000+id%1000000000}]});
+    },
+    async uploadPhoto(){await permit('upload');throw Error('OneDrive-Anmeldung ist für diesen Entwicklungsstand noch nicht eingerichtet.');},
+    dispose(){for(const url of urls)URL.revokeObjectURL(url);urls.clear();}
+  };
+}

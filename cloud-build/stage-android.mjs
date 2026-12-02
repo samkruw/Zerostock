@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { build } from 'esbuild';
+import { injectAndroidHtml } from '../android-track/inject.mjs';
+
+const sha = data => createHash('sha256').update(data).digest('hex');
+const webDir = 'www';
+const androidDir = 'www-android';
+const allowed = ['articles.js','database.rules.json','icon-1024.png','icon-192.png','icon-512.png','index.html',
+  'manifest.webmanifest','native-firebase.js','native-notifications.js','native-scanner.js','native-secure.js',
+  'native-share.js','native-updates.js','offline-core.js','sw.js','update-config.json'];
+assert.deepEqual((await fs.readdir(webDir)).sort(), allowed);
+const config = JSON.parse(await fs.readFile('capacitor.config.json','utf8'));
+assert.equal(config.webDir,androidDir);
+assert.equal(config.appId,'ch.zerogen.zerostock');
+
+const pwa = {};
+for (const name of allowed) pwa[name] = sha(await fs.readFile(path.join(webDir,name)));
+const html = await fs.readFile(path.join(webDir,'index.html'),'utf8');
+assert(!html.includes('container-track.js'));
+assert(!(await fs.readFile(path.join(webDir,'sw.js'),'utf8')).includes('container-track'));
+const injected = injectAndroidHtml(html);
+assert.notEqual(injected,html);
+assert(injected.includes('container-track.js'));
+
+const bundle = await build({entryPoints:['android-track/host.mjs'],bundle:true,format:'iife',
+  platform:'browser',target:'es2022',legalComments:'inline',write:false});
+assert.equal(bundle.outputFiles.length,1);
+// Rebuild from the complete allowlist on each invocation; reject stale payloads.
+await fs.mkdir(androidDir,{recursive:true});
+for (const previous of await fs.readdir(androidDir)) {
+  assert(allowed.includes(previous) || previous === 'container-track.js', 'Unexpected Android staging file: '+previous);
+}
+for (const name of allowed) {
+  if (name === 'index.html') await fs.writeFile(path.join(androidDir,name),injected);
+  else await fs.copyFile(path.join(webDir,name),path.join(androidDir,name));
+}
+await fs.writeFile(path.join(androidDir,'container-track.js'),bundle.outputFiles[0].contents);
+const android = {...pwa,'index.html':sha(injected),'container-track.js':sha(bundle.outputFiles[0].contents)};
+await fs.writeFile('track-asset-hashes.json',JSON.stringify({pwa,android},null,2)+'\n');
+console.log('Android module staged; validated separate PWA allowlist.');

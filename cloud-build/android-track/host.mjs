@@ -1,0 +1,153 @@
+import { mountTrack } from './ui.mjs';
+import { createTrackStore } from './store.mjs';
+import { createMedia } from './media.mjs';
+import * as migration from './migration.mjs';
+import { createGatewayClient } from './gateway-client.mjs';
+import { attachGrantEditor } from './grant-editor.mjs';
+
+function scanLabel(shell, signal) {
+  const scanner = window.ZeroStockNativeScanner;
+  if (!scanner?.isNativeAvailable() || signal.aborted) throw new Error('Scanner nicht verfügbar.');
+  return new Promise((resolve, reject) => {
+    const overlay = document.getElementById('nativeScannerOverlay');
+    const close = document.getElementById('nativeScanClose');
+    let ended = false;
+    function end(error, value) {
+      if (ended) return;
+      ended = true;
+      close.removeEventListener('click', cancel);
+      signal.removeEventListener('abort', cancel);
+      Promise.resolve(shell.closeScanner()).finally(() => error ? reject(error) : resolve(value));
+    }
+    const cancel = () => end(new Error('Scan abgebrochen.'));
+    close.addEventListener('click', cancel);
+    signal.addEventListener('abort', cancel, {once:true});
+    document.documentElement.classList.add('native-scanning');
+    overlay.classList.add('open');
+    overlay.setAttribute('aria-hidden','false');
+    scanner.start({onDetected: value => end(null,value), onError: message => end(new Error(message))})
+      .then(started => { if (ended) shell.closeScanner(); else if (!started) cancel(); }, error => end(error));
+  });
+}
+
+window.startZeroStockTrack = function startZeroStockTrack(shell) {
+  const root = document.getElementById('containerTrackView');
+  const tabs = document.querySelectorAll('[data-track-tab]');
+  const config = window.ZeroStockTrackConfig || {};
+  const getUser = () => shell.state().firebase?.auth?.currentUser;
+  const gateway = createGatewayClient({getUser,endpoint:config.endpoint,cloudProjectNumber:config.cloudProjectNumber});
+  let session;
+  function closeView(s) {
+    s.view?.abort();
+    s.cleanup?.();
+    s.view = null;
+    s.cleanup = null;
+    root.replaceChildren();
+  }
+  function dispose() {
+    if (!session) return;
+    const s = session;
+    session = null;
+    closeView(s);
+    clearTimeout(s.expiry);
+    s.adminCleanup?.();
+    s.media?.dispose?.();
+  }
+  function status(message, retry) {
+    const panel = document.createElement('div');
+    panel.className = 'panel body';
+    const heading = document.createElement('h3');
+    heading.textContent = 'Container Track';
+    const detail = document.createElement('p');
+    detail.className = 'note';
+    detail.textContent = message;
+    panel.append(heading,detail);
+    if (retry) {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'btn'; button.textContent = 'Erneut prüfen';
+      button.onclick = retry; panel.append(button);
+    }
+    root.replaceChildren(panel);
+  }
+  function display(s) {
+    if (session !== s) return;
+    if (shell.currentView() !== 'containerTrack') { if (s.view || root.firstChild) closeView(s); return; }
+    if (!s.can('read')) {
+      if (s.view) closeView(s);
+      status(s.message || 'Zugriff wird geprüft …', s.pending ? null : () => authorize(s));
+      return;
+    }
+    if (s.view) return;
+    s.view = new AbortController();
+    try {
+      s.cleanup = mountTrack(root, {
+        user:s.user, can:s.can, approve:s.approve, store:s.store, media:s.media, migration,
+        getCartons:()=>s.can('read') ? shell.state().cartons : [],
+        getMovements:()=>s.can('read') ? shell.state().movements : [],
+        scanSerial:()=>scanLabel(shell,s.view.signal), sync:()=>s.store.sync()
+      });
+    } catch {
+      closeView(s);
+      status('Container Track konnte nicht geöffnet werden.', () => authorize(s));
+    }
+  }
+  async function authorize(s) {
+    if (session !== s || s.pending) return;
+    s.pending = true;
+    display(s);
+    try {
+      const grant = await gateway.authorize({allowOffline:true});
+      if (!s.isCurrent()) return;
+      s.grant = grant;
+      s.message = 'Für dieses Konto fehlt die Freigabe für Container Track.';
+      clearTimeout(s.expiry);
+      if (grant.expiresAt > Date.now()) s.expiry = setTimeout(() => {
+        if (session === s) { s.grant = null; closeView(s); authorize(s); }
+      }, grant.expiresAt - Date.now());
+      if (s.can('read') && navigator.onLine) s.store.sync().catch(() => {});
+    } catch {
+      s.grant = null;
+      s.message = config.endpoint ? 'Die Freigabe für dieses Gerät oder Konto ist derzeit nicht verfügbar.' :
+        'Für diesen Testbuild ist kein verifizierter Container-Track-Dienst eingerichtet.';
+    } finally { s.pending = false; if (s.isCurrent()) display(s); }
+  }
+
+  function refresh() {
+    const state = shell.state(), user = state.user;
+    const eligible = !document.getElementById('appShell').classList.contains('locked') &&
+      user?.uid && user.uid === getUser()?.uid && ['admin','employee'].includes(user.role);
+    tabs.forEach(tab => { tab.hidden = !eligible; });
+    if (!eligible) { dispose(); return; }
+    if (session && (session.uid !== user.uid || session.epoch !== shell.epoch() || session.user.role !== user.role)) dispose();
+    if (!session) {
+      const s = {uid:user.uid,user:{...user},epoch:shell.epoch(),grant:null};
+      session = s;
+      s.isCurrent = () => session === s && shell.epoch() === s.epoch && getUser()?.uid === s.uid &&
+        shell.state().user?.uid === s.uid && shell.state().user.role === s.user.role && !document.getElementById('appShell').classList.contains('locked');
+      s.can = permission => Boolean(s.isCurrent() && s.grant?.uid === s.uid && Date.now() < s.grant.expiresAt && s.grant.permissions?.[permission] === true);
+      s.approve = async permission => {
+        if (!s.isCurrent()) throw new Error('Sitzung beendet.');
+        try { await gateway.approve(permission,{allowOffline:true}); }
+        catch (error) { s.grant=null; display(s); throw error; }
+        if (!s.can(permission)) throw new Error('Berechtigung fehlt.');
+      };
+      s.store = createTrackStore({uid:s.uid,can:s.can,isCurrent:s.isCurrent,gateway});
+      s.media = createMedia({uid:s.uid,isCurrent:s.isCurrent,approve:s.approve,oneDriveClientId:config.oneDriveClientId});
+      if (user.role === 'admin') s.adminCleanup = attachGrantEditor({gateway,getUser,getProfile:()=>shell.state().user,getUsers:()=>shell.state().users});
+      authorize(s);
+    }
+    display(session);
+  }
+  document.getElementById('calculatePlan').addEventListener('click',async () => {
+    const s=session;
+    const kt=document.getElementById('planRef').value.trim();
+    if (!s?.can('write') || !/^KT[\s-]*\d+$/i.test(kt) || !document.getElementById('planInstruction').value) return;
+    const quantity=Number(document.getElementById('planQty').value);
+    if (!Number.isSafeInteger(quantity) || quantity < 1) return;
+    try { await s.approve('write'); await s.store.ensureOrder(kt,{source:'warehouse'}); }
+    catch { if (s.isCurrent()) shell.toast('Container Track','KT-Auftrag konnte nicht gespeichert werden.'); }
+  });
+  window.addEventListener('online',()=>{ if (session) authorize(session); });
+  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) {refresh(); if (session) authorize(session);} });
+  return refresh;
+};

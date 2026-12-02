@@ -75,3 +75,14 @@ test('stock assignment, state snapshots and immutable serial journals respect li
   await assertFails(set(ref(staff,'movements/mismatch'),movement({articleKind:'container',qty:2,serialNumbers:['007']})));
   await assertFails(set(ref(staff,'movements/plate'),movement({cartonId:'P',article:'P',articleKind:'plate',qty:1,serialNumbers:['007']})));
 });
+
+test('private Android records and grants reject direct Firebase client access for all roles',async()=>{
+  for(const uid of ['admin','staff','customer','disabled']){
+    for(const key of ['orders/KT0001','grants/staff']){
+      const node=ref(db(uid),'containerTrack/'+key);
+      await assertFails(get(node));
+      await assertFails(set(node,{read:true}));
+    }
+  }
+  await assertFails(get(ref(env.unauthenticatedContext().database(),'containerTrack')));
+});

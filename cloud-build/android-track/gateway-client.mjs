@@ -1,0 +1,99 @@
+// This module is bundled exclusively into the installed Android asset set.
+import { registerPlugin, Capacitor } from '@capacitor/core';
+import { SecureStorage } from '@aparajita/capacitor-secure-storage';
+
+const integrity = registerPlugin('TrackIntegrity');
+const eightHours = 8 * 60 * 60 * 1000;
+const names = ['read','write','photos','upload','export','import'];
+
+function denied(message = 'Container Track ist nicht freigeschaltet.', status = 403) {
+  return Object.assign(new Error(message), {status});
+}
+async function hash(text) {
+  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
+  return btoa(String.fromCharCode(...new Uint8Array(digest))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/, '');
+}
+
+export function createGatewayClient({getUser,endpoint,cloudProjectNumber}) {
+  const project = String(cloudProjectNumber || '');
+  let url;
+  try {
+    const candidate = new URL(endpoint);
+    if (candidate.protocol === 'https:' && !candidate.username && !candidate.password && !candidate.search && !candidate.hash) url = candidate.href;
+  } catch { /* An unconfigured build cannot access protected data. */ }
+  const blocked = new Set();
+  const cacheKey = uid => 'zs.track.lease.' + encodeURIComponent(url) + '.' + project + '.' + encodeURIComponent(uid);
+
+  function user() {
+    const current = getUser();
+    if (!url || !/^[1-9][0-9]{0,15}$/.test(project) || Capacitor.getPlatform() !== 'android' || !current?.uid) throw denied();
+    return current;
+  }
+  const same = uid => { if (getUser()?.uid !== uid) throw denied('Sitzung beendet.'); };
+  async function clear(uid) {
+    blocked.add(uid);
+    try { await SecureStorage.remove(cacheKey(uid)); } catch { /* Block memory fallback in this session. */ }
+  }
+
+  async function request(action,input = {}) {
+    const current = user(), uid = current.uid;
+    let response;
+    if (navigator.onLine === false) throw denied('Gerät ist offline.',503);
+    const token = await current.getIdToken();
+    const message = JSON.stringify({action,input,nonce:crypto.randomUUID()});
+    const requestHash = await hash(JSON.stringify(['zerostock.track.v1',uid,token,message]));
+    same(uid);
+    const proof = await integrity.attest({requestHash,cloudProjectNumber:project});
+    same(uid);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(),20000);
+    try {
+      response = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},
+        body:JSON.stringify({message,integrityToken:proof.token}), signal:controller.signal,
+        credentials:'omit', cache:'no-store', redirect:'error'});
+    } catch { throw denied('Container-Track-Dienst nicht erreichbar.',503); }
+    finally { clearTimeout(timeout); }
+    same(uid);
+    if (!response.ok) {
+      if ([401,403].includes(response.status)) await clear(uid);
+      throw denied(response.status === 409 ? 'Synchronisationskonflikt.' : 'Container-Track-Anfrage abgelehnt.',response.status);
+    }
+    const body = await response.json();
+    same(uid);
+    return body;
+  }
+  async function authorize({allowOffline=false} = {}) {
+    const uid = user().uid, key = cacheKey(uid);
+    try {
+      const grant = await request('authorize');
+      if (grant.uid !== uid || !Number.isSafeInteger(grant.expiresAt) || !Number.isSafeInteger(grant.issuedAt) ||
+        grant.expiresAt <= grant.issuedAt || grant.expiresAt-grant.issuedAt > eightHours ||
+        !names.every(n => typeof grant.permissions?.[n] === 'boolean') || !grant.permissions.read) {
+        await clear(uid); throw denied();
+      }
+      const ttl = Math.min(grant.expiresAt-grant.issuedAt, eightHours);
+      blocked.delete(uid);
+      try {
+        const clock = await integrity.clock();
+        await SecureStorage.set(key,{grant,boot:clock.boot,elapsed:clock.elapsed,ttl});
+      } catch { /* Current online request can still proceed. */ }
+      same(uid);
+      return {...grant,expiresAt:Date.now()+ttl};
+    } catch (error) {
+      if (!allowOffline || ![502,503,504].includes(error.status) || blocked.has(uid)) throw error;
+      const cached = await SecureStorage.get(key);
+      const clock = await integrity.clock();
+      const age = clock.elapsed - cached?.elapsed;
+      if (!cached || cached.grant?.uid !== uid || clock.boot < 0 || cached.boot !== clock.boot ||
+          !Number.isSafeInteger(age) || age < 0 || !Number.isSafeInteger(cached.ttl) || cached.ttl > eightHours || age >= cached.ttl) throw denied();
+      same(uid);
+      return {...cached.grant,expiresAt:Date.now()+cached.ttl-age};
+    }
+  }
+  async function approve(name, options) {
+    const grant = await authorize(options);
+    if (!names.includes(name) || grant.permissions[name] !== true) throw denied();
+    return grant;
+  }
+  return {request, authorize, approve, sync:command=>request('sync',command), list:()=>request('list')};
+}

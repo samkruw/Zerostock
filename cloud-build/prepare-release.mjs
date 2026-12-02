@@ -2,8 +2,8 @@ import fs from 'node:fs';
 
 const input = process.argv[2] ?? process.env.ZEROSTOCK_RELEASE_VERSION ?? '';
 const version = input.startsWith('v') ? input.slice(1) : input;
-const valid = value => value === value.trim() && /^5\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-rc\.[1-9]\d*)?$/.test(value);
-if (!valid(version)) throw new Error('Expected a 5.x.y release or 5.x.y-rc.N version.');
+const valid = value => value === value.trim() && /^(?:5\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-rc\.[1-9]\d*)?|6\.0\.0-beta\.[1-9]\d*)$/.test(value);
+if (!valid(version)) throw new Error('Expected a supported ZeroStock release or 6.0.0-beta.N.');
 
 const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
 const cap = JSON.parse(fs.readFileSync('capacitor.config.json', 'utf8'));
@@ -22,7 +22,7 @@ if (!html.includes(`content="${current}"`) || !sw.includes(`const CACHE='${cache
 }
 
 pkg.version = version;
-pkg.description = pkg.description.replace(/Release Candidate \d+|Final/, version.includes('-rc.') ? `Release Candidate ${version.split('.').at(-1)}` : 'Final');
+pkg.description = pkg.description.replace(/Release Candidate \d+|Final/, version.includes('-beta.') ? 'Android Test '+version : version.includes('-rc.') ? `Release Candidate ${version.split('.').at(-1)}` : 'Final');
 const updates = {
   'package.json': JSON.stringify(pkg, null, 2) + '\n',
   'index.html': html.replace(`content="${current}"`, `content="${version}"`),

@@ -17,7 +17,7 @@ ok('crash recovery resets SYNCING', /status='PENDING'.*status='SYNCING'/.test(of
 ok('idempotent UUID movement primary key', /CREATE TABLE IF NOT EXISTS movements[\s\S]*id TEXT PRIMARY KEY/.test(offline));
 ok('sync queue durable primary key', /CREATE TABLE IF NOT EXISTS sync_queue[\s\S]*id TEXT PRIMARY KEY/.test(offline));
 ok('android package present', fs.existsSync('capacitor.config.json'));
-ok('phase version 5.x family', /^5\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-rc\.[1-9]\d*)?$/.test(pkg.version));
+ok('supported application version', /^(?:5\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-rc\.[1-9]\d*)?|6\.0\.0-beta\.[1-9]\d*)$/.test(pkg.version));
 // Pure logic simulation: same event id must only alter stock once.
 function apply(state,m){ if(state.applied.has(m.id)) return state.stock; if(m.type!=='in'&&m.qty>state.stock) throw Error('INSUFFICIENT'); state.stock=Math.max(0,state.stock+(m.type==='in'?m.qty:-m.qty)); state.applied.add(m.id); return state.stock; }
 const state={stock:100,applied:new Set()}; apply(state,{id:'u1',type:'out',qty:10}); apply(state,{id:'u1',type:'out',qty:10}); ok('idempotency simulation',state.stock===90);

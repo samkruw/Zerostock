@@ -1,0 +1,83 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {createTrackStore} from './store.mjs';
+import {normalizeKT,warehouseLinks} from './model.mjs';
+import {readBackup} from './migration.mjs';
+import {DELIVERY_STEPS,RETURN_STEPS,mayExport} from './workflow.mjs';
+import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
+
+function adapter(){
+  const db=new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE track_records(uid TEXT,kind TEXT,id TEXT,kt TEXT,revision INTEGER,body TEXT,PRIMARY KEY(uid,kind,id));
+    CREATE TABLE track_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,uid TEXT,event_id TEXT,kind TEXT,record_id TEXT,kt TEXT,base_revision INTEGER,created_at INTEGER,state TEXT,body TEXT,UNIQUE(uid,event_id));`);
+  return {query:async(s,v=[])=>db.prepare(s).all(...v),run:async(s,v=[])=>db.prepare(s).run(...v),
+    begin:async()=>db.exec('BEGIN'),commit:async()=>db.exec('COMMIT'),rollback:async()=>db.exec('ROLLBACK')};
+}
+test('KT identity keeps zeros and simultaneous creates have one root',async()=>{
+  const store=createTrackStore({uid:'one',can:()=>true,isCurrent:()=>true,database:adapter()});
+  await Promise.all([store.ensureOrder('kt 0007'),store.ensureOrder('KT0007')]);
+  assert.equal(normalizeKT('0007'),'KT0007');
+  assert.equal((await store.listOrders()).length,1);
+  assert.equal((await store.listHistory('0007')).length,1);
+});
+test('account isolation and revision conflicts preserve local edits',async()=>{
+  const db=adapter();
+  let current=true;
+  const a=createTrackStore({uid:'a',can:()=>true,isCurrent:()=>current,database:db});
+  const b=createTrackStore({uid:'b',can:()=>true,isCurrent:()=>true,database:db});
+  const first=await a.saveJob('0001',{jobId:'job',reference:'R1',mode:'return',containers:[]});
+  assert.equal((await b.listJobs()).length,0);
+  await a.saveJob('0001',{...first,reference:'R2'});
+  await assert.rejects(a.saveJob('0001',{...first,reference:'stale'}),/Versionskonflikt/);
+  current=false;assert.throws(()=>a.listJobs(),/Kein Zugriff/);
+});
+test('retried sync retains event identity after lost response',async()=>{
+  const attempts=[];let failed=true;
+  const store=createTrackStore({uid:'one',can:()=>true,isCurrent:()=>true,database:adapter(),
+    gateway:{sync:async c=>{attempts.push(c.eventId);if(failed){failed=false;throw Error('offline');}},list:async()=>({records:[]})}});
+  await store.ensureOrder('KT0001');
+  await assert.rejects(store.sync(),/offline/);
+  await store.sync();
+  assert.equal(attempts[0],attempts[1]);
+});
+test('backup restores original photos and catches corrupt bytes',async()=>{
+  const window={};
+  vm.runInNewContext(await readFile(new URL('./tests/backup-exporter.js',import.meta.url),'utf8'),
+    {window,TextEncoder,crypto,Uint8Array,DataView,Blob,File,Object,Array,Number,Error,JSON,Date});
+  const jobs=[{jobId:'legacy',mode:'delivery',reference:'ORDER01',deliveryMeta:{zrh:'KT0001'},containers:[{number:'0007',photos:{old:{blob:new Blob(['photo'],{type:'image/jpeg'})}}}]}];
+  const blob=await window.ContainerTrackBackup.create(jobs,{'containertrack-v15-logger-reminders':'[]'});
+  const parsed=await readBackup(blob);
+  assert.equal(await parsed.manifest.jobs[0].containers[0].photos.old.blob.text(),'photo');
+  const bytes=new Uint8Array(await blob.arrayBuffer());bytes[bytes.length-1]^=1;
+  await assert.rejects(readBackup(new Blob([bytes])),/Prüfsumme/);
+});
+test('legacy photo cardinality and warehouse reference joins survive',()=>{
+  assert.equal(DELIVERY_STEPS.length,6);assert.equal(RETURN_STEPS.length,1);
+  assert(mayExport({imported:true,containers:[{number:'0007',photos:{one:{}}}]}));
+  const linked=warehouseLinks('KT0001',{movements:[{reference:'KT0001',cartonId:'C'},{reference:'KT1',cartonId:'D'}],cartons:[{id:'C'}]});
+  assert.equal(linked.movements.length,1);
+});
+
+test('import preview is read-only and repeated confirmed records converge',async()=>{
+  const store=createTrackStore({uid:'one',can:()=>true,isCurrent:()=>true,database:adapter()});
+  const records={jobs:[{kt:'KT0003',jobId:'old',reference:'return-original',mode:'return',containers:[],imported:true}],timers:[]};
+  const preview=await store.importRecords(records,{dryRun:true});
+  assert.equal(preview.inserted,1);assert.equal((await store.listJobs()).length,0);
+  assert.equal((await store.importRecords(records)).inserted,1);
+  assert.equal((await store.importRecords(records)).duplicates,1);
+  const conflict=structuredClone(records);conflict.jobs[0].reference='changed';
+  assert.equal((await store.importRecords(conflict)).conflicts,1);
+  assert.equal((await store.getJob('old')).reference,'return-original');
+});
+
+test('archive is a real OOXML workbook with textual references',async()=>{
+  const {createWorkbook}=await import('./workbook.mjs');
+  const blob=createWorkbook({kt:'KT0001',mode:'return',createdAt:1,returnMeta:{order:'0007'},containers:[]});
+  const bytes=new Uint8Array(await blob.arrayBuffer());
+  assert.deepEqual([...bytes.slice(0,4)],[80,75,3,4]);
+  const raw=new TextDecoder().decode(bytes);
+  assert(raw.includes('xl/worksheets/sheet1.xml'));
+  assert(raw.includes('t="inlineStr"'));assert(raw.includes('0007'));
+});
