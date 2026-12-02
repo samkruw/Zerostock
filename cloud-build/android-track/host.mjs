@@ -91,6 +91,13 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
       status('Container Track konnte nicht geöffnet werden.', () => authorize(s));
     }
   }
+  function acceptGrant(s,grant) {
+    if(!s.isCurrent())return;
+    const keys=['read','write','photos','export','import'];
+    const changed=s.grant && keys.some(key=>s.grant.permissions?.[key]!==grant?.permissions?.[key]);
+    s.grant=grant;
+    if(changed){closeView(s);s.media?.dispose?.();}
+  }
   async function authorize(s) {
     if (session !== s || s.pending) return;
     s.pending = true;
@@ -98,7 +105,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
     try {
       const grant = await gateway.authorize({allowOffline:true});
       if (!s.isCurrent()) return;
-      s.grant = grant;
+      acceptGrant(s,grant);
       s.message = 'Für dieses Konto fehlt die Freigabe für Container Track.';
       clearTimeout(s.expiry);
       if (grant.expiresAt > Date.now()) s.expiry = setTimeout(() => {
@@ -106,7 +113,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
       }, grant.expiresAt - Date.now());
       if (s.can('read') && navigator.onLine) s.store.sync().catch(() => {});
     } catch {
-      s.grant = null;
+      acceptGrant(s,null);
       s.message = config.endpoint ? 'Die Freigabe für dieses Gerät oder Konto ist derzeit nicht verfügbar.' :
         'Für diesen Testbuild ist kein verifizierter Container-Track-Dienst eingerichtet.';
     } finally { s.pending = false; if (s.isCurrent()) display(s); }
@@ -127,8 +134,8 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
       s.can = permission => Boolean(s.isCurrent() && s.grant?.uid === s.uid && Date.now() < s.grant.expiresAt && s.grant.permissions?.[permission] === true);
       s.approve = async permission => {
         if (!s.isCurrent()) throw new Error('Sitzung beendet.');
-        try { await gateway.approve(permission,{allowOffline:true}); }
-        catch (error) { s.grant=null; display(s); throw error; }
+        try { const grant=await gateway.approve(permission,{allowOffline:true});acceptGrant(s,grant);display(s); }
+        catch (error) { acceptGrant(s,null); display(s); throw error; }
         if (!s.can(permission)) throw new Error('Berechtigung fehlt.');
       };
       s.store = createTrackStore({uid:s.uid,can:s.can,isCurrent:s.isCurrent,gateway});
