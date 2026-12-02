@@ -1,0 +1,127 @@
+import {createHash} from 'node:crypto';
+import {grants,validateGrants,validId,requestHash,checkAttestation,fail} from './policy.mjs';
+import {normalizeKT,stableJSON,portableRecord} from '../android-track/model.mjs';
+
+const digest=value=>createHash('sha256').update(value).digest('hex');
+const keys={order:'kt',job:'jobId',timer:'id'};
+const lease=8*60*60*1000;
+const pageSize=100;
+function object(value){
+  if(!value||typeof value!=='object'||Array.isArray(value))fail(400,'Ungültige Anfrage.');
+  return value;
+}
+function checkedBody(command){
+  const {kind,id,kt,baseRevision,eventId,at}=command;
+  if(!Object.hasOwn(keys,kind))fail(400,'Unbekannte Datensatzart.');
+  if(typeof id!=='string'||!id.trim()||id.length>180||/[\u0000-\u001f]/.test(id))fail(400,'Ungültige Kennung.');
+  validId(eventId);
+  if(normalizeKT(kt)!==kt||!Number.isSafeInteger(baseRevision)||baseRevision<0||
+    !Number.isSafeInteger(at)||at<0)fail(400,'Ungültige Datensatzversion.');
+  const body=object(command.body);
+  if(body.kt!==kt||body[keys[kind]]!==id||Object.hasOwn(body,'revision'))fail(400,'Widersprüchlicher Datensatz.');
+  if(kind==='order'&&(id!==kt||Object.keys(body).some(key=>key!=='kt')))fail(400,'Ungültiger KT-Auftrag.');
+  if(kind==='job'&&(!['delivery','return'].includes(body.mode)||!Array.isArray(body.containers)||body.containers.length>50))fail(400,'Ungültiger Vorgang.');
+  if(kind==='job')for(const container of body.containers){
+    object(container);
+    if(container.number!==undefined&&(typeof container.number!=='string'||container.number.length>180))fail(400,'Ungültige Containernummer.');
+    if(container.photos!==undefined&&container.photos!==null)object(container.photos);
+  }
+  const encoded=stableJSON(portableRecord(body));
+  if(Buffer.byteLength(encoded)>512*1024||/(?:"__proto__"|"constructor"|"prototype")\s*:/.test(encoded))fail(400,'Ungültige Metadaten.');
+  return encoded;
+}
+function photoState(body){
+  return stableJSON((body?.containers||[]).filter(container=>Object.keys(container.photos||{}).length).map(container=>({
+    number:container.number,type:container.type,photos:container.photos||{}
+  })));
+}
+function readable(record,rights){
+  const body=JSON.parse(record.bodyJSON);
+  if(!rights.photos&&Array.isArray(body.containers)){
+    for(const container of body.containers)delete container.photos;
+  }
+  return {kind:record.kind,id:record.id,kt:record.kt,revision:record.revision,body};
+}
+function page(map,after){
+  if(after===false)return {values:[],next:null};
+  if(after!==undefined&&(typeof after!=='string'||after.length>300))fail(400,'Ungültige Seitenauswahl.');
+  const names=Object.keys(map||{}).sort().filter(key=>!after||key>after);
+  const chosen=names.slice(0,pageSize);
+  return {values:chosen.map(key=>map[key]),next:names.length>pageSize?chosen.at(-1):null};
+}
+
+// The repository commits the callback's complete private subtree atomically.
+// All dependencies are supplied by the server adapter, never by an HTTP caller.
+export function createTrackService({verifyIdToken,decodeIntegrity,readProfile,repository,now=Date.now}){
+  return async function execute({idToken,message,integrityToken}){
+    if(typeof idToken!=='string'||idToken.length>16000||typeof message!=='string'||
+       Buffer.byteLength(message)>600*1024||typeof integrityToken!=='string'||integrityToken.length>40000)fail(400,'Ungültige Anfrage.');
+    const identity=await verifyIdToken(idToken);
+    const uid=validId(identity.uid);
+    const verdict=await decodeIntegrity(integrityToken);
+    const time=now();
+    checkAttestation(verdict,requestHash(uid,idToken,message),time);
+    let envelope;
+    try{envelope=JSON.parse(message);}catch{fail(400,'Ungültige Anfrage.');}
+    object(envelope);object(envelope.input);
+    validId(envelope.nonce);
+    const allowed=['authorize','list','sync','getGrants','setGrants'];
+    if(!allowed.includes(envelope.action))fail(400,'Unbekannte Aktion.');
+    const profile=await readProfile(uid);
+    if(!profile||profile.active===false||!['admin','employee'].includes(profile.role))fail(403,'Kein Modulzugriff.');
+    let target;
+    if(['getGrants','setGrants'].includes(envelope.action)){
+      if(profile.role!=='admin')fail(403,'Adminberechtigung erforderlich.');
+      target=validId(envelope.input.uid);
+      const employee=await readProfile(target);
+      if(target===uid||employee?.role!=='employee')fail(403,'Mitarbeiterkonto erforderlich.');
+      if(envelope.action==='setGrants')validateGrants(envelope.input.permissions);
+    }
+    const nonceKey=digest(uid+'\n'+envelope.nonce);
+    return repository.transact(state=>{
+      state.grants??={};state.records??={};state.events??={};state.nonces??={};
+      const rights=grants(profile,state.grants[uid]);
+      for(const [key,expiry] of Object.entries(state.nonces))if(expiry<=time)delete state.nonces[key];
+      if(state.nonces[nonceKey])fail(409,'Anfrage wurde bereits verwendet.');
+      if(Object.keys(state.nonces).length>=10000)fail(429,'Zu viele Anfragen.');
+      state.nonces[nonceKey]=time+120000;
+      const {action,input}=envelope;
+      if(action==='authorize')return {uid,permissions:rights,issuedAt:time,expiresAt:time+lease};
+      if(action==='getGrants')return state.grants[target]||Object.fromEntries(Object.keys(rights).map(key=>[key,false]));
+      if(action==='setGrants'){
+        state.grants[target]=validateGrants(input.permissions);
+        return {saved:true};
+      }
+      if(action==='list'){
+        const records=page(state.records,input.recordsAfter),events=page(state.events,input.eventsAfter);
+        return {records:records.values.map(record=>readable(record,rights)),
+          events:events.values.map(event=>({historyId:event.historyId,actorUid:event.uid,eventId:event.eventId,kind:event.kind,id:event.id,kt:event.kt,at:event.at,revision:event.revision,body:readable(event,rights).body})),
+          recordsAfter:records.next,eventsAfter:events.next};
+      }
+      const encoded=checkedBody(input), key=input.kind+':'+digest(input.id);
+      const eventKey=digest(uid+'\n'+input.eventId);
+      const fingerprint=digest(stableJSON(input));
+      const duplicate=state.events[eventKey];
+      if(!(input.eventId.startsWith('import-')?rights.import:rights.write))fail(403,'Schreibberechtigung fehlt.');
+      if(duplicate){
+        if(duplicate.fingerprint!==fingerprint)fail(409,'Bewegungskennung widerspricht gespeicherten Daten.');
+        return {revision:duplicate.revision};
+      }
+      const previous=state.records[key];
+      if(previous&&previous.kt!==input.kt)fail(409,'Datensatz gehört zu einem anderen Auftrag.');
+      const oldBody=previous?JSON.parse(previous.bodyJSON):null;
+      if(input.kind==='job'&&!rights.photos&&photoState(input.body)!==photoState(oldBody))fail(403,'Fotoberechtigung fehlt.');
+      if(!previous&&input.kind!=='order'&&!state.records['order:'+digest(input.kt)])fail(409,'KT-Auftrag fehlt.');
+      let revision=previous?.revision||0;
+      // Concurrent identical creation and replay converge without overwriting.
+      if(previous?.bodyJSON!==encoded){
+        if(revision!==input.baseRevision)fail(409,'Versionskonflikt.');
+        revision++;
+        state.records[key]={kind:input.kind,id:input.id,kt:input.kt,revision,bodyJSON:encoded};
+      }
+      state.events[eventKey]={uid,eventId:input.eventId,kind:input.kind,id:input.id,kt:input.kt,
+        at:time,clientAt:input.at,historyId:eventKey,revision,fingerprint,bodyJSON:encoded};
+      return {revision};
+    });
+  };
+}

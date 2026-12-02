@@ -62,9 +62,30 @@ jobs:
         run: |
           npm run web:build
           npm run test:all
+      - name: Test trusted gateway service locally
+        if: env.V6_TEST == 'true'
+        run: node --test cloud-build/track-gateway/service.test.mjs
+      - uses: actions/setup-java@v5
+        if: env.V6_TEST == 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Test gateway transactions with the official Firebase emulator
+        if: env.V6_TEST == 'true'
+        env:
+          FIREBASE_EMULATORS_PATH: ${{ runner.temp }}/gateway-emulators
+        run: |
+          npm ci --prefix cloud-build/track-gateway --no-audit --no-fund
+          npm ci --prefix cloud-build/rules-tests --no-audit --no-fund
+          cd cloud-build/rules-tests
+          cp ../overrides/database.rules.json database.rules.json
+          npx firebase emulators:exec --project demo-zerostock-articles --only database --non-interactive 'node --experimental-sqlite --test ../track-gateway/firebase.test.mjs'
       - name: Stage Android-exclusive assets and verify feature tests
         if: env.V6_TEST == 'true'
         working-directory: ${{ env.ZS_SRC }}
+        env:
+          ZEROSTOCK_TRACK_ENDPOINT: ${{ vars.ZEROSTOCK_TRACK_ENDPOINT }}
+          ZEROSTOCK_TRACK_PROJECT_NUMBER: ${{ vars.ZEROSTOCK_TRACK_PROJECT_NUMBER }}
         run: |
           npm run track:android
           node --experimental-sqlite --test android-track/*.test.mjs

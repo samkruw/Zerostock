@@ -25,7 +25,16 @@ const injected = injectAndroidHtml(html);
 assert.notEqual(injected,html);
 assert(injected.includes('container-track.js'));
 
+const endpoint=process.env.ZEROSTOCK_TRACK_ENDPOINT||'';
+const cloudProjectNumber=process.env.ZEROSTOCK_TRACK_PROJECT_NUMBER||'';
+if(endpoint||cloudProjectNumber){
+  const url=new URL(endpoint);
+  assert(url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash,'Use a public HTTPS gateway URL.');
+  assert(/^[1-9][0-9]{0,15}$/.test(cloudProjectNumber),'Use the Google Cloud project number.');
+}
+const trackConfig={endpoint,cloudProjectNumber};
 const bundle = await build({entryPoints:['android-track/host.mjs'],bundle:true,format:'iife',
+  define:{__ZEROSTOCK_TRACK_CONFIG__:JSON.stringify(trackConfig)},
   platform:'browser',target:'es2022',legalComments:'inline',write:false});
 assert.equal(bundle.outputFiles.length,1);
 // Rebuild from the complete allowlist on each invocation; reject stale payloads.

@@ -1,0 +1,66 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {initializeApp,deleteApp} from 'firebase-admin/app';
+import {getDatabase} from 'firebase-admin/database';
+import {createTrackService} from './service.mjs';
+import {createFirebaseRepository} from './repository.mjs';
+import {createTrackStore} from '../android-track/store.mjs';
+import {appPackage,requestHash} from './policy.mjs';
+
+const host=process.env.FIREBASE_DATABASE_EMULATOR_HOST;
+const certificate=Buffer.from('ea278794174af099e57faae01bc8c209a0fbc4fd95dfb3b702d8fa75a9436f8a','hex').toString('base64url');
+const all={read:true,write:true,photos:true,export:true,import:true};
+function sqlite(){
+  const db=new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE track_records(uid TEXT,kind TEXT,id TEXT,kt TEXT,revision INTEGER,body TEXT,PRIMARY KEY(uid,kind,id));
+    CREATE TABLE track_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,uid TEXT,event_id TEXT,kind TEXT,record_id TEXT,kt TEXT,base_revision INTEGER,created_at INTEGER,state TEXT,body TEXT,UNIQUE(uid,event_id));`);
+  return {query:async(s,v=[])=>db.prepare(s).all(...v),run:async(s,v=[])=>db.prepare(s).run(...v),
+    begin:async()=>db.exec('BEGIN'),commit:async()=>db.exec('COMMIT'),rollback:async()=>db.exec('ROLLBACK')};
+}
+test('real Firebase transactions synchronize two offline SQLite devices and respect revoked rights',{skip:!host},async t=>{
+  assert.match(host,/^(127\.0\.0\.1|localhost):\d+$/);
+  const app=initializeApp({projectId:'demo-zerostock-articles',databaseURL:'https://demo-zerostock-articles.firebaseio.com',
+    credential:{getAccessToken:async()=>({access_token:'owner',expires_in:3600})}},'gateway-test');
+  const db=getDatabase(app);
+  t.after(()=>deleteApp(app));
+  await db.ref().set({users:{admin:{role:'admin'},a:{role:'employee'},b:{role:'employee'}},cartons:{C:{stock:100}},containerTrack:{grants:{a:all,b:all}}});
+  const execute=createTrackService({repository:createFirebaseRepository(db),
+    readProfile:async uid=>(await db.ref('users/'+uid).get()).val(),
+    verifyIdToken:async token=>({uid:token}),
+    decodeIntegrity:async hash=>({requestDetails:{requestPackageName:appPackage,requestHash:hash,timestampMillis:String(Date.now())},
+      appIntegrity:{packageName:appPackage,appRecognitionVerdict:'PLAY_RECOGNIZED',certificateSha256Digest:[certificate]},
+      deviceIntegrity:{deviceRecognitionVerdict:['MEETS_DEVICE_INTEGRITY']}})});
+  async function request(uid,action,input={}){
+    const message=JSON.stringify({action,input,nonce:crypto.randomUUID()});
+    return execute({idToken:uid,message,integrityToken:requestHash(uid,uid,message)});
+  }
+  let loseResponse=false;
+  const makeStore=uid=>createTrackStore({uid,can:()=>true,isCurrent:()=>true,database:sqlite(),gateway:{
+    sync:async event=>{const result=await request(uid,'sync',event);if(loseResponse){loseResponse=false;throw Error('Lost response');}return result;},
+    list:()=>request(uid,'list')
+  }});
+  const a=makeStore('a'),b=makeStore('b');
+  await Promise.all([a.ensureOrder('KT0007'),b.ensureOrder('KT0007')]);
+  await Promise.all([a.sync(),b.sync()]);
+  const roots=(await db.ref('containerTrack/records').get()).val();
+  assert.equal(Object.keys(roots).length,1);
+  const initial={jobId:'job',mode:'return',reference:'0001',containers:[]};
+  await a.saveJob('KT0007',initial);
+  loseResponse=true;await assert.rejects(a.sync(),/Lost response/);await a.sync();
+  assert.equal(Object.keys((await db.ref('containerTrack/events').get()).val()).length,3);
+  await b.sync();
+  const beforeA=await a.getJob('job'),beforeB=await b.getJob('job');
+  await a.saveJob('KT0007',{...beforeA,reference:'first'});
+  await b.saveJob('KT0007',{...beforeB,reference:'second'});
+  const writes=await Promise.allSettled([a.sync(),b.sync()]);
+  assert.equal(writes.filter(v=>v.status==='fulfilled').length,1);
+  assert.equal(writes.find(v=>v.status==='rejected').reason.status,409);
+  const winner=(await request('a','list')).records.find(r=>r.kind==='job');
+  assert.equal(winner.revision,2);
+  await request('admin','setGrants',{uid:'a',permissions:{...all,write:false}});
+  await a.ensureOrder('KT0008');
+  await assert.rejects(a.sync(),{status:403});
+  assert.equal((await db.ref('cartons/C/stock').get()).val(),100);
+  assert((await b.listHistory('KT0007')).length>=3);
+});

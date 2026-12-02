@@ -33,7 +33,7 @@ function scanLabel(shell, signal) {
 window.startZeroStockTrack = function startZeroStockTrack(shell) {
   const root = document.getElementById('containerTrackView');
   const tabs = document.querySelectorAll('[data-track-tab]');
-  const config = window.ZeroStockTrackConfig || {};
+  const config = __ZEROSTOCK_TRACK_CONFIG__;
   const getUser = () => shell.state().firebase?.auth?.currentUser;
   const gateway = createGatewayClient({getUser,endpoint:config.endpoint,cloudProjectNumber:config.cloudProjectNumber});
   let session;

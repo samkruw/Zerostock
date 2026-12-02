@@ -68,7 +68,7 @@ export function mountTrack(root, context) {
     button(row,'Lieferung erfassen',()=>setup('delivery'),{permit:'write',primary:true});
     button(row,'Retoure erfassen',()=>setup('return'),{permit:'write'});
     button(row,'Backup importieren',importPage,{permit:'import'});
-    button(row,'Synchronisieren',async()=>{await approve('read');await context.sync();await overview();notice.textContent='Synchronisierung abgeschlossen.';});
+    button(row,'Synchronisieren',async()=>{await approve('read');const result=await context.sync();await overview();notice.textContent=result.blocked?'Einige Änderungen warten auf Berechtigungen oder eine Konfliktklärung.':'Synchronisierung abgeschlossen.';});
     const results=element('div','serialList');body.append(results);
     function filter() {
       query=search.value; const term=query.trim().toLocaleLowerCase();

@@ -1,4 +1,4 @@
-import {jobKt, normalizeKT, stableJSON, warehouseLinks} from './model.mjs';
+import {jobKt, normalizeKT, stableJSON, warehouseLinks, portableRecord} from './model.mjs';
 export {normalizeKT, warehouseLinks};
 
 const DB = 'zerostock_track_v6';
@@ -56,6 +56,7 @@ const idColumn = {order:'kt',job:'jobId',timer:'id'};
 
 export function createTrackStore({uid, can, isCurrent, gateway, database}) {
   checkId(uid);
+  let syncing;
   function check(permission) {
     if (!isCurrent() || !can('read') || (permission !== 'read' && !can(permission))) {
       throw Error('Kein Zugriff auf diese Sitzung.');
@@ -85,27 +86,31 @@ export function createTrackStore({uid, can, isCurrent, gateway, database}) {
   const readList = async (sql,kind,kt) => (await sql.query(
     'SELECT * FROM track_records WHERE uid=? AND kind=?'+(kt ? ' AND kt=?':'')+' ORDER BY id',
     kt ? [uid,kind,normalizeKT(kt)] : [uid,kind])).map(decode);
-  async function put(sql,kind,value,expectedRevision) {
+  async function put(sql,kind,value,expectedRevision,permission='write') {
     const kt = normalizeKT(value.kt), id = checkId(value[idColumn[kind]]);
     const body = payload({...value,kt}), old = await readRecord(sql,kind,id);
     if (old && old.kt !== kt) throw Error('Datensatz gehört zu einer anderen KT-Nummer.');
-    if (old?.body === body) return decode(old);
+    if (old && stableJSON(portableRecord(JSON.parse(old.body))) === stableJSON(portableRecord(JSON.parse(body)))) return decode(old);
     const base = old?.revision || 0;
     if (base !== expectedRevision) throw Error('Versionskonflikt. Datensatz erneut laden.');
     const revision = base + 1;
     await sql.run('INSERT OR REPLACE INTO track_records(uid,kind,id,kt,revision,body) VALUES(?,?,?,?,?,?)',
       [uid,kind,id,kt,revision,body]);
     await sql.run('INSERT INTO track_events(uid,event_id,kind,record_id,kt,base_revision,created_at,state,body) VALUES(?,?,?,?,?,?,?,?,?)',
-      [uid,crypto.randomUUID(),kind,id,kt,base,Date.now(),'pending',body]);
+      [uid,(permission==='import'?'import-':'')+crypto.randomUUID(),kind,id,kt,base,Date.now(),'pending',body]);
     return {...JSON.parse(body),revision};
   }
-  async function ensure(sql,kt) {
+  async function ensure(sql,kt,permission) {
     const key = normalizeKT(kt);
-    return put(sql,'order',{kt:key},0);
+    return put(sql,'order',{kt:key},0,permission);
   }
   const history = async (sql,kt) => (await sql.query(
-    'SELECT event_id AS eventId, kind, record_id AS id, base_revision+1 AS revision, created_at AS at, state FROM track_events WHERE uid=? AND kt=? ORDER BY created_at,seq',
-    [uid,normalizeKT(kt)]));
+    'SELECT event_id AS eventId, kind, record_id AS id, base_revision+1 AS revision, created_at AS at, state,body FROM track_events WHERE uid=? AND kt=? ORDER BY created_at,seq',
+    [uid,normalizeKT(kt)])).map(row=>{
+      const body=JSON.parse(row.body);
+      if(!can('photos'))for(const container of body.containers||[])delete container.photos;
+      return {...row,body,reference:body.reference||''};
+    });
   const save = (kind,value,base) => use('write',async sql => {
     await ensure(sql,value.kt);
     return put(sql,kind,value,base ?? value.revision ?? 0);
@@ -146,26 +151,47 @@ export function createTrackStore({uid, can, isCurrent, gateway, database}) {
         const id=checkId(body[idColumn[kind]]), kt=jobKt(body);
         const old=await readRecord(sql,kind,id);
         if(old){
-          if(old.body===payload({...body,kt}))report.duplicates++;
+          if(stableJSON(portableRecord(JSON.parse(old.body)))===stableJSON(portableRecord({...body,kt})))report.duplicates++;
           else report.conflicts++;
         }else report.inserted++;
       }
       if(dryRun || report.conflicts)return report;
-      for(const [kind,body] of records){const kt=jobKt(body);await ensure(sql,kt);await put(sql,kind,{...body,kt},0);}
+      for(const [kind,body] of records){const kt=jobKt(body);await ensure(sql,kt,'import');await put(sql,kind,{...body,kt},0,'import');}
       return report;
     },!dryRun);
   }
-  async function sync(){
+  function sync(){
+    check('read');
+    if(!syncing)syncing=syncOnce().finally(()=>{syncing=null;});
+    return syncing;
+  }
+  async function syncOnce(){
     check('read');
     if(!gateway)throw Error('Container-Track-Dienst ist nicht eingerichtet.');
     const rows=await use('read',sql=>sql.query('SELECT * FROM track_events WHERE uid=? AND state=? ORDER BY seq',[uid,'pending']));
-    for(const row of rows){
-      check('write');
+    let synced=0,blocked=0;
+    for(const candidate of rows){
+      const row=await use('read',async sql=>(await sql.query('SELECT * FROM track_events WHERE uid=? AND event_id=? AND state=?',[uid,candidate.event_id,'pending']))[0]);
+      if(!row)continue;
+      const conflicts=await use('read',sql=>sql.query('SELECT seq FROM track_events WHERE uid=? AND kind=? AND record_id=? AND state=? AND seq<?',[uid,row.kind,row.record_id,'conflict',row.seq]));
+      if(conflicts.length){blocked++;continue;}
+      const required=row.event_id.startsWith('import-')?'import':'write';
+      check('read');
+      if(!can(required)){blocked++;continue;}
       try{
-        await gateway.sync({eventId:row.event_id,kind:row.kind,id:row.record_id,kt:row.kt,baseRevision:row.base_revision,at:row.created_at,body:JSON.parse(row.body)});
-        await use('write',sql=>sql.run('UPDATE track_events SET state=? WHERE uid=? AND event_id=?',['synced',uid,row.event_id]),true);
+        const ack=await gateway.sync({eventId:row.event_id,kind:row.kind,id:row.record_id,kt:row.kt,baseRevision:row.base_revision,at:row.created_at,body:portableRecord(JSON.parse(row.body))});
+        if(!Number.isSafeInteger(ack?.revision)||ack.revision<1)throw Error('Ungültige Bestätigung.');
+        await use(required,async sql=>{
+          const delta=ack.revision-(row.base_revision+1);
+          await sql.run('UPDATE track_events SET state=?,base_revision=? WHERE uid=? AND event_id=?',['synced',ack.revision-1,uid,row.event_id]);
+          if(delta){
+            await sql.run('UPDATE track_events SET base_revision=base_revision+? WHERE uid=? AND kind=? AND record_id=? AND state=? AND seq>?',[delta,uid,row.kind,row.record_id,'pending',row.seq]);
+            await sql.run('UPDATE track_records SET revision=revision+? WHERE uid=? AND kind=? AND id=?',[delta,uid,row.kind,row.record_id]);
+          }
+        },true);
+        synced++;
       }catch(error){
-        if(error.status===409)await use('write',sql=>sql.run('UPDATE track_events SET state=? WHERE uid=? AND event_id=?',['conflict',uid,row.event_id]),true);
+        if(error.status===409)await use(required,sql=>sql.run('UPDATE track_events SET state=? WHERE uid=? AND event_id=?',['conflict',uid,row.event_id]),true);
         throw error;
       }
     }
@@ -178,9 +204,16 @@ export function createTrackStore({uid, can, isCurrent, gateway, database}) {
         if(pending.length)continue;
         if(!Number.isSafeInteger(record.revision)||record.revision<1)throw Error('Ungültige Serverversion.');
         const old=await readRecord(sql,record.kind,id);
-        if(!old||old.revision<record.revision)await sql.run('INSERT OR REPLACE INTO track_records(uid,kind,id,kt,revision,body) VALUES(?,?,?,?,?,?)',[uid,record.kind,id,kt,record.revision,payload(record.body)]);
+        if(!old||old.revision<=record.revision)await sql.run('INSERT OR REPLACE INTO track_records(uid,kind,id,kt,revision,body) VALUES(?,?,?,?,?,?)',[uid,record.kind,id,kt,record.revision,payload(record.body)]);
       }
-      return {synced:rows.length};
+      for(const event of remote.events||[]){
+        const eventId=event.actorUid===uid?checkId(event.eventId):'remote-'+checkId(event.historyId);
+        if(!Number.isSafeInteger(event.revision)||event.revision<1||!Number.isSafeInteger(event.at)||event.at<0||!['order','job','timer'].includes(event.kind))throw Error('Ungültiger Verlauf.');
+        const kt=normalizeKT(event.kt);
+        await sql.run('INSERT OR IGNORE INTO track_events(uid,event_id,kind,record_id,kt,base_revision,created_at,state,body) VALUES(?,?,?,?,?,?,?,?,?)',
+          [uid,eventId,event.kind,checkId(event.id),kt,event.revision-1,event.at,'synced',payload(event.body||{})]);
+      }
+      return {synced,blocked};
     },true);
   }
 }

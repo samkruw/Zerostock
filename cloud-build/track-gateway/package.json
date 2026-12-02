@@ -1,0 +1,9 @@
+{
+  "name": "zerostock-track-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=22.13"},
+  "scripts": {"test": "node --experimental-sqlite --test *.test.mjs", "start": "node server.mjs"},
+  "dependencies": {"firebase-admin": "14.5.1", "google-auth-library": "11.3.4"}
+}

@@ -36,7 +36,7 @@ test('account isolation and revision conflicts preserve local edits',async()=>{
 test('retried sync retains event identity after lost response',async()=>{
   const attempts=[];let failed=true;
   const store=createTrackStore({uid:'one',can:()=>true,isCurrent:()=>true,database:adapter(),
-    gateway:{sync:async c=>{attempts.push(c.eventId);if(failed){failed=false;throw Error('offline');}},list:async()=>({records:[]})}});
+    gateway:{sync:async c=>{attempts.push(c.eventId);if(failed){failed=false;throw Error('offline');}return {revision:1};},list:async()=>({records:[]})}});
   await store.ensureOrder('KT0001');
   await assert.rejects(store.sync(),/offline/);
   await store.sync();
@@ -80,4 +80,32 @@ test('archive is a real OOXML workbook with textual references',async()=>{
   const raw=new TextDecoder().decode(bytes);
   assert(raw.includes('xl/worksheets/sheet1.xml'));
   assert(raw.includes('t="inlineStr"'));assert(raw.includes('0007'));
+});
+
+test('an existing server revision rebases later offline edits and sync callers share one run',async()=>{
+  const sent=[];
+  const store=createTrackStore({uid:'one',can:()=>true,isCurrent:()=>true,database:adapter(),
+    gateway:{sync:async command=>{
+      sent.push(command);
+      if(command.kind==='order')return {revision:1};
+      return {revision:command.body.reference==='original'?5:6};
+    },list:async()=>({records:[]})}});
+  const first=await store.saveJob('KT0001',{jobId:'shared',mode:'return',reference:'original',containers:[]});
+  await store.saveJob('KT0001',{...first,reference:'edited'});
+  await Promise.all([store.sync(),store.sync()]);
+  const jobs=sent.filter(c=>c.kind==='job');
+  assert.equal(jobs.length,2);
+  assert.equal(jobs[0].baseRevision,0);assert.equal(jobs[1].baseRevision,5);
+  assert.equal((await store.getJob('shared')).revision,6);
+});
+test('later edits to a conflicting record wait for resolution',async()=>{
+  let attempts=0;
+  const store=createTrackStore({uid:'one',can:()=>true,isCurrent:()=>true,database:adapter(),
+    gateway:{sync:async command=>{if(command.kind==='job'){attempts++;throw Object.assign(Error('Conflict'),{status:409});}return {revision:1};},
+    list:async()=>({records:[]})}});
+  const first=await store.saveJob('KT0001',{jobId:'shared',mode:'return',reference:'original',containers:[]});
+  await store.saveJob('KT0001',{...first,reference:'later'});
+  await assert.rejects(store.sync(),{status:409});
+  const again=await store.sync();
+  assert.equal(attempts,1);assert.equal(again.blocked,1);
 });

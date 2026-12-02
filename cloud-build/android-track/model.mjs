@@ -44,3 +44,15 @@ export function stableJSON(value) {
     return item;
   });
 }
+
+// Device-local filesystem paths never identify a shared photo on the server.
+export function portableRecord(value) {
+  if(Array.isArray(value))return value.map(portableRecord);
+  if(!value||typeof value!=='object')return value;
+  const result=Object.fromEntries(Object.entries(value).map(([key,child])=>[key,portableRecord(child)]));
+  if(typeof result.path==='string'){
+    const hash=/^container-track\/[^/]+\/photos\/([a-f0-9]{64})\.jpg$/.exec(result.path);
+    if(hash){delete result.path;result.contentHash=hash[1];}
+  }
+  return result;
+}

@@ -25,8 +25,12 @@ export function createMedia({uid,isCurrent,approve}){
     await permit('photos');
     photo=photo?.path?photo:photo?.blob;
     const prefix='container-track/'+component(uid)+'/';
+    if(!photo?.path && /^[a-f0-9]{64}$/.test(photo?.contentHash||''))photo={...photo,path:prefix+'photos/'+photo.contentHash+'.jpg'};
     if(typeof photo?.path!=='string'||!photo.path.startsWith(prefix)||photo.path.includes('..'))throw Error('Ungültiger Fotopfad.');
-    const {data}=await Filesystem.readFile({path:photo.path,directory:Directory.Data});current();
+    let data;
+    try{({data}=await Filesystem.readFile({path:photo.path,directory:Directory.Data}));}
+    catch{throw Error('Das Foto ist auf diesem Gerät nicht gespeichert.');}
+    current();
     const bytes=Uint8Array.from(atob(data),ch=>ch.charCodeAt(0));
     return new Blob([bytes],{type:photo.type||'image/jpeg'});
   }

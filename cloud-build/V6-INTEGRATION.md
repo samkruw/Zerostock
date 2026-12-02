@@ -18,20 +18,32 @@ The eleven existing source restoration/release tests passed. The restored V6 app
 
 ## Open work and activation dependencies
 
-This is an incomplete development implementation. The trusted gateway server is not implemented beyond policy helpers. The native client requires a deployment-owned endpoint and Google cloud project number and defaults to denied access. No productive Container Track data has been enabled. Candidate RTDB rules deny direct client access under containerTrack. Rules have not been deployed.
+This is an incomplete development implementation. The trusted gateway source now verifies Firebase identity and per-request Android Play Integrity proofs, reads current roles and grants, handles private RTDB transactions and retains event receipts and history snapshots. It is not deployed. The native client requires a deployment-owned endpoint and Google cloud project number and defaults to denied access. No productive Container Track data has been enabled. Candidate RTDB rules deny direct client access under containerTrack. Rules have not been deployed.
 
 Play Integrity recognizes installed builds enrolled for the configured application. A sideloaded test APK may not satisfy PLAY_RECOGNIZED. Device admission needs testing with the actual registered package, signing certificate and Google project. Any hosting or paid-service change requires approval.
 
 The user removed OneDrive from scope on 2026-12-02. Photos are passed to Android Share for a user-selected mail app. A photos-only action supplies numbered JPG attachments. The existing XLSX plus photos action is retained. Four Share tests additionally passed for JPG-only attachments, retained XLSX export, denied or empty exports, and unique attachments for equal container labels. Android Share opening does not establish email delivery. Cloud-upload controls, permission flags and the OAuth callback are removed. Historical imported metadata remains intact.
 
-The remote sync protocol needs its transactional gateway implementation and multi-device tests. Current tests establish local retry behavior only. Imported photo metadata can be backed up and retained locally, but cross-device photo availability is pending. Browser gateway denial and privilege checks need tests against a complete service before productive data can be admitted.
+The transactional gateway and local sync protocol have tests for two employees, conflict detection, response-loss retries, import-only permissions and permission revocation. The official Firebase-emulator integration is required in the feature workflow; its result is recorded in Actions. Real-device Play Integrity verification and deployment admission are still pending. Imported photo metadata can be backed up and retained locally, but cross-device photo availability is pending. HTTP and policy tests check rejection of missing or wrong Android proofs, signing certificates, stale proofs, request replay, role escalation and disabled accounts. They use injected identity/attestation adapters. Live Google Play Integrity and Firebase Auth integration still require an enrolled Android build and reviewed service configuration before productive data can be admitted.
 
 The actual ContainerTrack backup button was tested using an isolated IndexedDB containing a legacy job, a photo Blob and timer storage. Its downloaded archive was decoded with the new importer and original photo bytes matched. The source record remained present.
 
-Additional required checks include a full backup import through Android Filesystem, native camera/OCR, scheduled notifications across restart, sharing to Teams, full visual regression, remote record conflicts, grants revocation, and the signed test APK build.
+Additional required checks include a full backup import through Android Filesystem, native camera/OCR, scheduled notifications across restart, sharing to Teams, full visual regression, remote record conflicts, grants revocation, and operational admission of the signed test APK.
 
 ## Reproduction
 
 From the repository root, restore to a new directory with node cloud-build/restore-source.mjs NEW_DIRECTORY 6.0.0-beta.1. Install dependencies there, then run npm run web:build, npm run test:all, npm run track:android and node --experimental-sqlite --test android-track/*.test.mjs. The feature branch workflow produces a signed test artifact and has no V6 release publishing job.
 
 Production main, public Pages, production database rules and original ContainerTrack data must remain under explicit release/migration approval.
+
+## Gateway development update on 2026-12-02
+
+The server is in cloud-build/track-gateway. It has its own pinned Node dependencies and uses Firebase Admin and Google Auth with Application Default Credentials on the server. No server credentials enter the APK. See the gateway README for startup and activation requirements.
+
+Public build variables ZEROSTOCK_TRACK_ENDPOINT and ZEROSTOCK_TRACK_PROJECT_NUMBER are compiled into the native bundle only. Both default to empty, which denies access. The private containerTrack subtree remains denied to all direct Firebase clients, including administrators.
+
+Online requests check fresh roles and feature grants. Previously authorized offline sessions have an eight-hour maximum lease bound to the endpoint, account, installation clock and boot count. Revocation on a 401/403 blocks offline fallback in the running session. An offline device can retain its last grant until that bounded lease expires.
+
+Private metadata is transactional and event IDs are idempotent. Identical concurrent KT creation converges, stale competing job changes remain conflicts, and subsequent offline edits are rebased only after an acknowledged earlier revision. A conflicting record's later edits wait for resolution. The module has no warehouse booking writer.
+
+Photo content hashes replace local filesystem paths in shared metadata. JPEG files remain local for Android Share. A different device can see authorized photo metadata but needs its own copy of the JPEG to open or share it. Cross-device transfer of photo bytes is still pending. Listing is paginated, while the private transactional subtree is read as a whole; production-scale performance has not been measured.

@@ -95,5 +95,17 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber}) {
     if (!names.includes(name) || grant.permissions[name] !== true) throw denied();
     return grant;
   }
-  return {request, authorize, approve, sync:command=>request('sync',command), list:()=>request('list')};
+  async function list(){
+    const result={records:[],events:[]};
+    let recordsAfter,eventsAfter;
+    do{
+      const page=await request('list',{recordsAfter,eventsAfter});
+      if(!Array.isArray(page.records)||!Array.isArray(page.events))throw denied('Ungültige Serverantwort.');
+      result.records.push(...page.records);result.events.push(...page.events);
+      if((page.recordsAfter && page.recordsAfter===recordsAfter)||(page.eventsAfter && page.eventsAfter===eventsAfter))throw denied('Ungültige Seitenauswahl.');
+      recordsAfter=page.recordsAfter||false;eventsAfter=page.eventsAfter||false;
+    }while(recordsAfter||eventsAfter);
+    return result;
+  }
+  return {request, authorize, approve, sync:command=>request('sync',command), list};
 }
