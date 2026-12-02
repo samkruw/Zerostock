@@ -18,14 +18,24 @@ const app=initializeApp({credential:applicationDefault(),projectId,databaseURL})
 const database=getDatabase(app);
 const google=new GoogleAuth({scopes:['https://www.googleapis.com/auth/playintegrity']});
 const service=createTrackService({
-  verifyIdToken:async token=>{try{return await getAuth(app).verifyIdToken(token,true);}catch{fail(401,'Anmeldung ungültig.');}},
+  verifyIdToken:async token=>{
+    try{return await getAuth(app).verifyIdToken(token,true);}
+    catch(error){
+      const invalid=['auth/argument-error','auth/invalid-id-token','auth/id-token-expired','auth/id-token-revoked','auth/user-disabled','auth/user-not-found','auth/tenant-id-mismatch'];
+      fail(invalid.includes(error?.code)?401:503,'Anmeldung derzeit nicht verfügbar.');
+    }
+  },
   decodeIntegrity:async token=>{
     try{
       const client=await google.getClient();
       const result=await client.request({url:'https://playintegrity.googleapis.com/v1/'+appPackage+':decodeIntegrityToken',
         method:'POST',data:{integrity_token:token},timeout:15000});
       return result.data.tokenPayloadExternal;
-    }catch{fail(403,'Android-Nachweis ungültig.');}
+    }catch(error){
+      const status=Number(error?.response?.status||error?.code);
+      if(!status||[401,429,500,502,503,504].includes(status))fail(503,'Gerätenachweis derzeit nicht verfügbar.');
+      fail(403,'Android-Nachweis ungültig.');
+    }
   },
   readProfile:async uid=>(await database.ref('users/'+uid).get()).val(),
   repository:createFirebaseRepository(database)

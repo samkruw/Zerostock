@@ -39,7 +39,13 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber}) {
     const current = user(), uid = current.uid;
     let response;
     if (navigator.onLine === false) throw denied('Gerät ist offline.',503);
-    const token = await current.getIdToken();
+    let token;
+    try{token=await current.getIdToken();}
+    catch(error){
+      if(error?.code==='auth/network-request-failed')throw denied('Gerät ist offline.',503);
+      await clear(uid);
+      throw denied('Anmeldung nicht mehr gültig.',401);
+    }
     const message = JSON.stringify({action,input,nonce:crypto.randomUUID()});
     const requestHash = await hash(JSON.stringify(['zerostock.track.v1',uid,token,message]));
     same(uid);
