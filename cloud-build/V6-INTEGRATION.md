@@ -6,7 +6,7 @@ The feature branch is based on ZeroStock main at 1ee327d29162860ae76bf6932c7a85f
 
 The Android stage copies the PWA allowlist and injects one module bundle, a section, and navigation entries. The original shared stylesheet, logo, animation and root website files are preserved. The test artifact uses ch.zerogen.zerostock and the existing signing certificate. The PWA build has no module entry or photo UI. APK integrity checks compare each file to the respective staged manifest.
 
-The module contains delivery and return workflows, multiple containers, existing six-photo delivery and one-photo return definitions, historical gallery entries, exact KT matching with leading zeros, local SQLite records with revision checks, durable outbox event IDs, local history, warehouse reference links, real OOXML XLSX generation, native sharing, camera/OCR source and notification scheduling. Container Track never invokes a stock booking writer.
+The module contains delivery and return workflows, multiple containers, existing six-photo delivery and one-photo return definitions, historical gallery entries, exact KT matching with leading zeros, local records in a separate database through the existing Capacitor SQLite plugin with revision checks, durable outbox event IDs, local history, warehouse reference links, real OOXML XLSX generation, native sharing, camera/OCR source and notification scheduling. Container Track never invokes a stock booking writer.
 
 ContainerTrack's source feature branch adds a complete backup exporter. The Android importer checks manifest and photo SHA-256 values, previews conflicts, requires confirmation, and retains a copy of the backup before import. The source IndexedDB records are retained.
 
@@ -14,7 +14,7 @@ ContainerTrack's source feature branch adds a complete backup exporter. The Andr
 
 Seven data tests passed against Node's SQLite implementation. They cover concurrent KT creation, account isolation, stale revision rejection, lost-response retry identity, backup photo checksum validation, historical photo counts, read-only import preview, duplicate import detection and OOXML archive structure.
 
-The eleven existing source restoration/release tests passed. The restored V6 application's existing test:all suite passed. Local web:build and track:android completed and enforced the separate PWA allowlist. Native hardware behavior and pixel-level visual equivalence still require verification.
+The eleven existing source restoration/release tests passed. The restored V6 application's existing test:all suite passed. Local web:build and track:android completed and enforced the separate PWA allowlist. A pixel comparison of the login and inventory screens passed at 360×780 and 1440×960 against V5.3.4, with the version label hidden on both sides. Native hardware behavior still requires verification.
 
 ## Open work and activation dependencies
 
@@ -26,7 +26,9 @@ OneDrive authorization and upload are still pending. The current upload action r
 
 The remote sync protocol needs its transactional gateway implementation and multi-device tests. Current tests establish local retry behavior only. Imported photo metadata can be backed up and retained locally, but cross-device photo availability is pending. Browser gateway denial and privilege checks need tests against a complete service before productive data can be admitted.
 
-Additional required checks include a real backup import through IndexedDB and Android Filesystem, native camera/OCR, scheduled notifications across restart, sharing to Teams, full visual regression, remote record conflicts, grants revocation, and the signed test APK build.
+The actual ContainerTrack backup button was tested using an isolated IndexedDB containing a legacy job, a photo Blob and timer storage. Its downloaded archive was decoded with the new importer and original photo bytes matched. The source record remained present.
+
+Additional required checks include a full backup import through Android Filesystem, native camera/OCR, scheduled notifications across restart, sharing to Teams, full visual regression, remote record conflicts, grants revocation, and the signed test APK build.
 
 ## Reproduction
 

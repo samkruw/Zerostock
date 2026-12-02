@@ -23,6 +23,7 @@ export function createMedia({uid,isCurrent,approve}){
   }
   async function read(photo){
     await permit('photos');
+    photo=photo?.path?photo:photo?.blob;
     const prefix='container-track/'+component(uid)+'/';
     if(typeof photo?.path!=='string'||!photo.path.startsWith(prefix)||photo.path.includes('..'))throw Error('Ungültiger Fotopfad.');
     const {data}=await Filesystem.readFile({path:photo.path,directory:Directory.Data});current();
