@@ -61,22 +61,22 @@ export function createMedia({uid,isCurrent,approve}){
       const url=URL.createObjectURL(blob);urls.add(url);return url;
     },
     async recognizePlate(){await permit('photos');const result=await native.capture({ocr:true});current();return result.text||'';},
-    async exportJob(job){
+    async exportJob(job,{includeWorkbook=true}={}){
       await permit('export');
       const root='container-track-share/'+crypto.randomUUID();
-      const book=await createWorkbook(job);
       const files=[];
       async function attachment(blob,name){
         current();const path=root+'/'+name;
         await Filesystem.writeFile({path,directory:Directory.Cache,data:await base64(blob),recursive:true});
         const result=await Filesystem.getUri({path,directory:Directory.Cache});files.push(result.uri);
       }
-      await attachment(book,component(job.kt)+'.xlsx');
+      if(includeWorkbook)await attachment(await createWorkbook(job),component(job.kt)+'.xlsx');
       for(const entry of galleryEntries(job)){
         await attachment(await read(entry.photo),component(entry.container.number)+'-'+String(entry.ordinal).padStart(2,'0')+'.jpg');
       }
       await permit('export');
-      await Share.share({title:job.kt,files,dialogTitle:'Auftrag teilen'});
+      if(!files.length)throw Error('Keine Fotos zum Teilen vorhanden.');
+      await Share.share({title:job.kt,text:'Container Track · '+job.kt+' · '+job.reference,files,dialogTitle:includeWorkbook?'Auftrag teilen':'Fotos per E-Mail teilen'});
     },
     async scheduleLogger(timer){
       await permit('write');
@@ -91,7 +91,6 @@ export function createMedia({uid,isCurrent,approve}){
       await permit('write');let id=0;for(const char of timer.id)id=(id*31+char.charCodeAt(0))>>>0;
       await LocalNotifications.cancel({notifications:[{id:1000000000+id%1000000000}]});
     },
-    async uploadPhoto(){await permit('upload');throw Error('OneDrive-Anmeldung ist für diesen Entwicklungsstand noch nicht eingerichtet.');},
     dispose(){for(const url of urls)URL.revokeObjectURL(url);urls.clear();}
   };
 }

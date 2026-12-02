@@ -4,7 +4,7 @@ import { SecureStorage } from '@aparajita/capacitor-secure-storage';
 
 const integrity = registerPlugin('TrackIntegrity');
 const eightHours = 8 * 60 * 60 * 1000;
-const names = ['read','write','photos','upload','export','import'];
+const names = ['read','write','photos','export','import'];
 
 function denied(message = 'Container Track ist nicht freigeschaltet.', status = 403) {
   return Object.assign(new Error(message), {status});

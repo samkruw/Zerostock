@@ -16,11 +16,3 @@ const java=await readFile(activity,'utf8');
 const register='registerPlugin(TrackMediaPlugin.class);';
 if(java.includes('super.onCreate('))await insert(activity,'super.onCreate(',register,register+'\n        super.onCreate(');
 else await insert(activity,'extends BridgeActivity {',register,'extends BridgeActivity {\n    @Override public void onCreate(android.os.Bundle state) {\n        '+register+'\n        super.onCreate(state);\n    }\n');
-const manifest=path.join(android,'app/src/main/AndroidManifest.xml');
-await insert(manifest,'</activity>','android:host="onedrive"',`    <intent-filter>
-                <action android:name="android.intent.action.VIEW"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="ch.zerogen.zerostock" android:host="onedrive" android:path="/auth"/>
-            </intent-filter>
-        </activity>`);

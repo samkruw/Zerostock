@@ -22,7 +22,7 @@ This is an incomplete development implementation. The trusted gateway server is 
 
 Play Integrity recognizes installed builds enrolled for the configured application. A sideloaded test APK may not satisfy PLAY_RECOGNIZED. Device admission needs testing with the actual registered package, signing certificate and Google project. Any hosting or paid-service change requires approval.
 
-OneDrive authorization and upload are still pending. The current upload action reports the missing integration. Native OAuth public-client registration is required, and no client secret may be embedded.
+The user removed OneDrive from scope on 2026-12-02. Photos are passed to Android Share for a user-selected mail app. A photos-only action supplies numbered JPG attachments. The existing XLSX plus photos action is retained. Android Share opening does not establish email delivery. Cloud-upload controls, permission flags and the OAuth callback are removed. Historical imported metadata remains intact.
 
 The remote sync protocol needs its transactional gateway implementation and multi-device tests. Current tests establish local retry behavior only. Imported photo metadata can be backed up and retained locally, but cross-device photo availability is pending. Browser gateway denial and privilege checks need tests against a complete service before productive data can be admitted.
 

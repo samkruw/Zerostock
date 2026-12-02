@@ -1,4 +1,4 @@
-const labels = {read:'Container Track öffnen',write:'Aufträge bearbeiten',photos:'Fotos erfassen',export:'Exportieren und teilen',upload:'Fotos hochladen',import:'Backups importieren'};
+const labels = {read:'Container Track öffnen',write:'Aufträge bearbeiten',photos:'Fotos erfassen',export:'Exportieren und teilen',import:'Backups importieren'};
 function el(tag,text) {
   const item = document.createElement(tag);
   if (text) item.textContent=text;

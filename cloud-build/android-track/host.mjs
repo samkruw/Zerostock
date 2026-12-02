@@ -132,7 +132,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
         if (!s.can(permission)) throw new Error('Berechtigung fehlt.');
       };
       s.store = createTrackStore({uid:s.uid,can:s.can,isCurrent:s.isCurrent,gateway});
-      s.media = createMedia({uid:s.uid,isCurrent:s.isCurrent,approve:s.approve,oneDriveClientId:config.oneDriveClientId});
+      s.media = createMedia({uid:s.uid,isCurrent:s.isCurrent,approve:s.approve});
       if (user.role === 'admin') s.adminCleanup = attachGrantEditor({gateway,getUser,getProfile:()=>shell.state().user,getUsers:()=>shell.state().users});
       authorize(s);
     }

@@ -104,10 +104,9 @@ export function mountTrack(root, context) {
     for(const record of jobs) for(const c of record.containers) {
       if(c.number)note(body,[c.type,c.number].filter(Boolean).join(' · '));
     }
-    body.append(element('h4','','Fotos und Uploadstatus'));
+    body.append(element('h4','','Fotos'));
     for(const record of jobs)for(const entry of galleryEntries(record)){
-      const status=entry.photo.upload?.status==='uploaded'?'Hochgeladen':'Lokal';
-      button(body,[entry.container.number,entry.step,status].join(' · '),()=>preview(record,entry,()=>openOrder(kt)),{permit:'photos'});
+      button(body,[entry.container.number,entry.step].join(' · '),()=>preview(record,entry,()=>openOrder(kt)),{permit:'photos'});
     }
     body.append(element('h4','','Logger'));
     for(const timer of order.timers||[]) {
@@ -181,9 +180,8 @@ export function mountTrack(root, context) {
     const footer=actions(body);
     if(context.can('photos') && (job.mode!=='delivery'||context.can('write')))button(footer,'XLSX und Fotos teilen',()=>exportRecord(job),
       {permit:'export',disabled:!mayExport(job),primary:true});
-    if(context.can('write') && context.can('photos'))button(footer,'Fotos zu OneDrive hochladen',()=>upload(job),{
-      permit:'upload',disabled:!galleryEntries(job).some(e=>e.photo.upload?.status!=='uploaded')
-    });
+    if(context.can('photos') && (job.mode!=='delivery'||context.can('write')))button(footer,'Fotos per E-Mail teilen',()=>exportRecord(job,{includeWorkbook:false}),
+      {permit:'export',disabled:!mayExport(job)||!galleryEntries(job).length});
   }
 
   function editLabel(body,container){
@@ -199,9 +197,6 @@ export function mountTrack(root, context) {
       if(!/^\d{4}$/.test(number) && !match)throw Error('Vierstellige Nummer oder registrierte Seriennummer mit passendem Containertyp verwenden.');
       if(matches.length && !match)throw Error('Containertyp aus dem Seriennummernregister übernehmen: '+matches.map(c=>c.name||c.article).join(', '));
       if(job.containers.some((c,i)=>i!==index && c.number===number && (c.type===typed || !match)))throw Error('Container ist im Vorgang bereits erfasst.');
-      if((container.number!==number || container.type!==typed) && Object.values(container.photos||{}).some(p=>p?.upload?.status==='uploaded')) {
-        throw Error('Etikett und Typ eines bereits hochgeladenen Fotos können nicht neu zugeordnet werden.');
-      }
       const changed=structuredClone(job);
       Object.assign(changed.containers[index],{type:typed,number,cartonId:match?.id || null});
       await saveAndOpen(changed);
@@ -237,7 +232,7 @@ export function mountTrack(root, context) {
     back(body,returnTo);
     const img=element('img');img.alt=entry.step+' · Container '+entry.container.number;
     img.style.maxWidth='100%';img.src=url;body.append(img);
-    note(body,date(entry.photo.capturedAt)+' · '+uploadState(entry.photo));
+    note(body,date(entry.photo.capturedAt));
     const steps=stepsForMode(record.mode), i=steps.findIndex(s=>s.id===entry.step);
     const legacy=Boolean(record.imported||record.legacySource||record.legacy||record.source==='migration');
     if(!legacy && i>=0 && captureAllowed(entry.container,steps,i) && context.can('write')){
@@ -249,37 +244,11 @@ export function mountTrack(root, context) {
       });
     }
   }
-  function uploadState(photo) {
-    return ({uploaded:'Hochgeladen',uploading:'Upload ausstehend',failed:'Upload fehlgeschlagen',local:'Lokal'})[photo.upload?.status]||'Lokal';
-  }
-  async function upload(record){
-    await approve('upload','photos','write');
-    let current=record;
-    for(const entry of galleryEntries(record)){
-      if(entry.photo.upload?.status==='uploaded')continue;
-      await approve('upload','photos','write');
-      let changed=structuredClone(current);
-      let photo=changed.containers[entry.index].photos[entry.step];
-      photo.upload={status:'uploading'};
-      current=await store.saveJob(changed.kt,changed,{expectedRevision:current.revision});
-      let error, receipt;
-      try{
-        receipt=await media.uploadPhoto({kt:current.kt,container:entry.container.number,
-          ordinal:entry.ordinal,photo,jobId:current.jobId,stepId:entry.step});
-      }catch(e){error=e;}
-      await approve('upload','photos','write');
-      changed=structuredClone(current);
-      changed.containers[entry.index].photos[entry.step].upload=error?{status:'failed'}:receipt;
-      current=await store.saveJob(changed.kt,changed,{expectedRevision:current.revision});
-      if(error){await openJob(current.jobId,index);throw error;}
-    }
-    await openJob(record.jobId,index);notice.textContent='Fotos hochgeladen.';
-  }
-  async function exportRecord(record){
+  async function exportRecord(record,options){
     await approve('export','photos');
     if(!mayExport(record))throw Error('Vorgang zuerst vollständig dokumentieren.');
     if(record.mode==='delivery')await approve('write');
-    await media.exportJob(record);
+    await media.exportJob(record,options);
     valid();
     if(record.mode==='delivery'){
       await approve('write');

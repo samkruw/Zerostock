@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 
-export const permissions = ['read','write','photos','export','upload','import'];
+export const permissions = ['read','write','photos','export','import'];
 export const appPackage = 'ch.zerogen.zerostock';
 const certificate = Buffer.from('ea278794174af099e57faae01bc8c209a0fbc4fd95dfb3b702d8fa75a9436f8a','hex').toString('base64url');
 
