@@ -37,7 +37,7 @@ test('photos-only Share passes numbered JPG attachments and KT context to mail c
   const {calls,media}=setup();
   await media.exportJob(job,{includeWorkbook:false});
   assert.equal(calls.writes.length,1);
-  assert(calls.writes[0].path.endsWith('/0003-01.jpg'));
+  assert(calls.writes[0].path.endsWith('/01-0003-01.jpg'));
   assert.equal(Buffer.from(calls.writes[0].data,'base64').toString(),'jpeg-photo');
   assert.equal(calls.shares.length,1);
   assert.equal(calls.shares[0].files.length,1);
@@ -59,4 +59,12 @@ test('photos-only action refuses empty attachments and denied exports',async()=>
   const denied=createMedia({uid:'test',isCurrent:()=>true,approve:async()=>{throw Error('Denied');}});
   await assert.rejects(denied.exportJob(job),/Denied/);
   assert.equal(calls.shares.length,0);
+});
+
+test('equal serial labels on different containers retain separate attachments',async()=>{
+  const {calls,media}=setup();
+  await media.exportJob({...job,containers:[...job.containers,...job.containers]},{includeWorkbook:false});
+  assert.equal(calls.shares[0].files.length,2);
+  assert.equal(new Set(calls.shares[0].files).size,2);
+  assert(calls.writes[1].path.endsWith('/02-0003-01.jpg'));
 });

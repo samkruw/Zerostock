@@ -72,7 +72,7 @@ export function createMedia({uid,isCurrent,approve}){
       }
       if(includeWorkbook)await attachment(await createWorkbook(job),component(job.kt)+'.xlsx');
       for(const entry of galleryEntries(job)){
-        await attachment(await read(entry.photo),component(entry.container.number)+'-'+String(entry.ordinal).padStart(2,'0')+'.jpg');
+        await attachment(await read(entry.photo),String(entry.index+1).padStart(2,'0')+'-'+component(entry.container.number)+'-'+String(entry.ordinal).padStart(2,'0')+'.jpg');
       }
       await permit('export');
       if(!files.length)throw Error('Keine Fotos zum Teilen vorhanden.');
