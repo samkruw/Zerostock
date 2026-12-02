@@ -9,11 +9,11 @@ const now=1800000000000;
 const all={read:true,write:true,photos:true,export:true,import:true};
 const certificate=Buffer.from('ea278794174af099e57faae01bc8c209a0fbc4fd95dfb3b702d8fa75a9436f8a','hex').toString('base64url');
 
-function setup(){
+function setup({repeat=false}={}){
   let state={grants:{a:{...all},b:{...all}}},turn=Promise.resolve(),sequence=0;
   const profiles={admin:{role:'admin'},a:{role:'employee'},b:{role:'employee'},customer:{role:'customer'},disabled:{role:'employee',active:false}};
   const repository={transact(work){
-    const next=turn.then(()=>{const copy=structuredClone(state);const result=work(copy);state=copy;return result;});
+    const next=turn.then(()=>{const copy=structuredClone(state);let result=work(copy);if(repeat)result=work(copy);state=copy;return result;});
     turn=next.catch(()=>{});return next;
   }};
   const verdict=hash=>({requestDetails:{requestPackageName:appPackage,requestHash:hash,timestampMillis:String(now)},
@@ -129,4 +129,11 @@ test('expired proofs, wrong signing certificates and non-genuine devices are rej
     const proof=structuredClone(good);change(proof);
     assert.throws(()=>checkAttestation(proof,'hash',now),{status:403});
   }
+});
+
+test('Firebase internal callback retries stay idempotent while a new HTTP replay is denied',async()=>{
+  const t=setup({repeat:true}),request=t.envelope('a','sync',order());
+  assert.deepEqual(await t.execute(request),{revision:1});
+  assert.equal(Object.keys(t.state().events).length,1);
+  await assert.rejects(t.execute(request),{status:409});
 });

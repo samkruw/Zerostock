@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {grants,validateGrants,validId,requestHash,checkAttestation,fail} from './policy.mjs';
 import {normalizeKT,stableJSON,portableRecord} from '../android-track/model.mjs';
 
@@ -78,13 +78,14 @@ export function createTrackService({verifyIdToken,decodeIntegrity,readProfile,re
       if(envelope.action==='setGrants')validateGrants(envelope.input.permissions);
     }
     const nonceKey=digest(uid+'\n'+envelope.nonce);
+    const executionId=randomUUID();
     return repository.transact(state=>{
       state.grants??={};state.records??={};state.events??={};state.nonces??={};
       const rights=grants(profile,state.grants[uid]);
-      for(const [key,expiry] of Object.entries(state.nonces))if(expiry<=time)delete state.nonces[key];
-      if(state.nonces[nonceKey])fail(409,'Anfrage wurde bereits verwendet.');
-      if(Object.keys(state.nonces).length>=10000)fail(429,'Zu viele Anfragen.');
-      state.nonces[nonceKey]=time+120000;
+      for(const [key,entry] of Object.entries(state.nonces))if((typeof entry==='number'?entry:entry.expiresAt)<=time)delete state.nonces[key];
+      if(state.nonces[nonceKey]&&state.nonces[nonceKey].owner!==executionId)fail(409,'Anfrage wurde bereits verwendet.');
+      if(!state.nonces[nonceKey]&&Object.keys(state.nonces).length>=10000)fail(429,'Zu viele Anfragen.');
+      state.nonces[nonceKey]={expiresAt:time+120000,owner:executionId};
       const {action,input}=envelope;
       if(action==='authorize')return {uid,permissions:rights,issuedAt:time,expiresAt:time+lease};
       if(action==='getGrants')return state.grants[target]||Object.fromEntries(Object.keys(rights).map(key=>[key,false]));
