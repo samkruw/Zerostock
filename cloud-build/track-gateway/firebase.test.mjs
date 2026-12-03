@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {generateKeyPairSync,sign} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
@@ -8,6 +9,8 @@ import {createFirebaseRepository} from './repository.mjs';
 import {suggestWarehouseContainers, trackOrderStatuses} from '../android-track/model.mjs';
 import {createTrackStore} from '../android-track/store.mjs';
 import {appPackage,requestHash} from './policy.mjs';
+
+import {createPilotDeviceVerifier,pilotEnrollmentId,pilotPublicKey} from './pilot-device.mjs';
 
 const host=process.env.FIREBASE_DATABASE_EMULATOR_HOST;
 const certificate=Buffer.from('ea278794174af099e57faae01bc8c209a0fbc4fd95dfb3b702d8fa75a9436f8a','hex').toString('base64url');
@@ -72,4 +75,51 @@ test('real Firebase transactions synchronize two offline SQLite devices and resp
   await assert.rejects(a.sync(),{status:403});
   assert.equal((await db.ref('cartons/C/stock').get()).val(),100);
   assert((await b.listHistory('KT0007')).length>=3);
+});
+
+test('pilot P-256 devices synchronize KT on real RTDB and cannot backdate revocation',{skip:!host},async t=>{
+  assert.match(host,/^(127\.0\.0\.1|localhost):\d+$/);
+  const app=initializeApp({projectId:'demo-zerostock-articles',databaseURL:'https://demo-zerostock-articles.firebaseio.com',
+    credential:{getAccessToken:async()=>({access_token:'owner',expires_in:3600})}},'pilot-gateway-test');
+  const db=getDatabase(app);
+  t.after(()=>deleteApp(app));
+  const makeDevice=()=>{
+    const {privateKey,publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+    const encoded=publicKey.export({type:'spki',format:'der'}).toString('base64url');
+    return {privateKey,publicKey:encoded,id:pilotPublicKey(encoded).id};
+  };
+  const aKey=makeDevice(), bKey=makeDevice();
+  const aId=pilotEnrollmentId('a',aKey.id), bId=pilotEnrollmentId('b',bKey.id);
+  const pilotProject='zerostock-v6-pilot-demo';
+  await db.ref().set({users:{a:{role:'employee'},b:{role:'employee'}},
+    cartons:{C:{stock:10}},containerTrack:{grants:{a:all,b:all},pilotDevices:{
+      [aId]:{uid:'a',active:true,publicKey:aKey.publicKey},
+      [bId]:{uid:'b',active:true,publicKey:bKey.publicKey}
+    }}});
+  const execute=createTrackService({
+    repository:createFirebaseRepository(db),
+    readProfile:async uid=>(await db.ref('users/'+uid).get()).val(),
+    verifyIdToken:async token=>({uid:token}),
+    verifyDevice:createPilotDeviceVerifier(pilotProject)
+  });
+  const packet=(uid, key, action,input={})=>{
+    const message=JSON.stringify({action,input,nonce:crypto.randomUUID(),issuedAt:Date.now()});
+    const payload=Buffer.from(JSON.stringify(['zerostock.track.pilot.v1',pilotProject,uid,uid,message]));
+    const proof=sign('sha256',payload,key.privateKey).toString('base64url');
+    return {idToken:uid,message,integrityToken:JSON.stringify([key.id,proof])};
+  };
+  const a=createTrackStore({uid:'a',can:()=>true,isCurrent:()=>true,database:sqlite(),gateway:{
+    sync:input=>execute(packet('a',aKey,'sync',input)),list:()=>execute(packet('a',aKey,'list'))
+  }});
+  const b=createTrackStore({uid:'b',can:()=>true,isCurrent:()=>true,database:sqlite(),gateway:{
+    sync:input=>execute(packet('b',bKey,'sync',input)),list:()=>execute(packet('b',bKey,'list'))
+  }});
+  await a.saveJob('KT0012',{jobId:'pilot',mode:'return',reference:'PILOT',containers:[{number:'0004',type:'Testbox',completedAt:1}]});
+  await a.sync();await b.sync();
+  assert.deepEqual(trackOrderStatuses('KT0012',(await b.getOrder('KT0012')).jobs),
+    [{number:'0004',type:'Testbox',mode:'return',completed:true}]);
+  const prepared=packet('a',aKey,'list');
+  await db.ref('containerTrack/pilotDevices/'+aId+'/active').set(false);
+  await assert.rejects(execute(prepared),{status:403});
+  assert.equal((await db.ref('cartons/C/stock').get()).val(),10);
 });

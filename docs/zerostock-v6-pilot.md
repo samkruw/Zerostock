@@ -23,33 +23,70 @@ Produktionsregeln, Signierschlüssel oder API-Dienstkonten in der Testumgebung.
 4. Auf einem zweiten Testgerät wiederholen. Offline-Änderungen,
    Kontowechsel und eine widerrufene Gerätefreigabe separat prüfen.
 
-## Isolierte Build-Vorbereitung (kein Hosting)
+## Getrennter Online-Pilot, ohne Store-Listing
 
-- In einem getrennten Firebase-Spark-Projekt mit der ID
-  `zerostock-v6-pilot-<suffix>` (3–11 Kleinbuchstaben/Ziffern als Suffix)
-  eine Web-App und eine eigene Realtime Database für künstliche Testdaten
-  anlegen. Keinen Blaze-Plan aktivieren. Die öffentliche Web-App-Konfiguration
-  als JSON mit `databaseURL` speichern. Das ist **kein** Dienstkontoschlüssel.
-- Aus dem Checkout:
-  `node cloud-build/restore-source.mjs /absolute/new/pilot-src 6.0.0-beta.1`.
-  Im wiederhergestellten Verzeichnis Abhängigkeiten installieren und
-  `npm run web:build` ausführen.
-- Nur mit separater Konfiguration stagen:
-  `ZEROSTOCK_PILOT_FIREBASE_CONFIG=/absolute/path/pilot-web.json npm run track:android`.
-  Setze dabei weder `ZEROSTOCK_TRACK_ENDPOINT` noch
-  `ZEROSTOCK_TRACK_PROJECT_NUMBER`. Der Pilot lehnt den bisherigen
-  Play-Integrity-Gateway ab und der Cloud-Zugriff von Container Track bleibt
-  bis zur Implementierung der neuen Gerätefreigabe geschlossen.
-- `npx cap add android`, `npm run android:configure`,
-  `node android-track/media-native/configure.mjs android`, `npx cap sync android`,
-  dann `node android-track/configure-pilot.mjs`. Der letzte Schritt ersetzt
-  die Anwendungs-ID und Launcher-Labels, lässt den Java-Namespace aber stehen.
-  Nur in der separaten Build-Ausgabe bauen/signieren. Vor Verteilen den
-  APK-Paketnamen und die Signatur prüfen. Die bestehende Release-CI erzeugt
-  **keine** isolierte Pilot-APK; nicht den alten APK-Artefaktlink verwenden.
+1. Ein neues Firebase-Projekt auf Spark mit Projekt-ID
+   `zerostock-v6-pilot-<suffix>` (3–11 Kleinbuchstaben/Ziffern als Suffix) anlegen.
+   Darin eine Web-App, E-Mail/Passwort-Anmeldung und eine eigene Realtime Database
+   für künstliche Daten einrichten. Das Pilotprojekt separat berechtigen und die
+   restriktiven ZeroStock-RTDB-Regeln zuerst dort prüfen. Kein Datenimport aus dem
+   Produktivprojekt und kein Wechsel auf Blaze. Die UID jedes Testkontos benötigt
+   ein passendes `users/<uid>`-Profil; ein Testadmin kann den Testmitarbeitern
+   anschliessend Container-Track-Rechte zuweisen.
+2. Den Render-Free-Webservice genau wie die Firebase-Projekt-ID benennen; die
+   Adresse muss `https://<pilotprojekt>.onrender.com/track` lauten. Keine
+   Zahlungsmethode hinzufügen. Im Workspace die Freigrenzen prüfen, bevor
+   der Service erstellt wird. Den sicheren Pilotzweig verwenden und automatische
+   Deployments deaktivieren. Build:
+   `npm ci --prefix cloud-build/track-gateway --no-audit --no-fund`.
+   Start: `node cloud-build/track-gateway/pilot-server.mjs`.
+   Bindung: `TRACK_BIND_HOST=0.0.0.0`; projektgebundene Werte
+   `TRACK_PROJECT_ID`, `TRACK_DATABASE_URL`; `GET /healthz` prüft den Prozess,
+   nicht die Firebase-Verbindung. Nur ein auf das Testprojekt beschränktes
+   Dienstkonto als vom Betreiber gebundener Secret-Dateipfad über
+   `GOOGLE_APPLICATION_CREDENTIALS`. Keine Schlüssel in Git, APK oder Chat.
+   Der Pilotserver verweigert Produktionsprojekte und fremde Datenbank-URLs.
+3. Die öffentliche Firebase-Webkonfiguration inkl. `databaseURL` separat als
+   JSON speichern. Sie ist **kein** Dienstkontoschlüssel. Quelle wiederherstellen:
+   `node cloud-build/restore-source.mjs /absolute/new/pilot-src 6.0.0-beta.1`.
+   Im wiederhergestellten Verzeichnis Node-Abhängigkeiten installieren und
+   `npm run web:build` ausführen.
+4. Pilot für das eigene Projekt stagen:
+   `ZEROSTOCK_PILOT_FIREBASE_CONFIG=/absolute/path/pilot-web.json ZEROSTOCK_PILOT_ENDPOINT=https://<pilotprojekt>.onrender.com/track npm run track:android`.
+   `ZEROSTOCK_TRACK_ENDPOINT` und `ZEROSTOCK_TRACK_PROJECT_NUMBER` bleiben leer.
+   Native Vorbereitung in dieser Reihenfolge: `npx cap add android`,
+   `npm run android:configure`, `node android-track/configure-pilot.mjs`,
+   `node android-track/media-native/configure.mjs android`,
+   `node android-track/pilot-native/configure.mjs`, `npx cap sync android`.
+   Bild-Assets und Versionswerte wie im bestehenden Build ergänzen. Separat
+   bauen und mit einem ausschliesslich für den Pilot bestimmten Schlüssel
+   signieren, Paketname und Signatur kontrollieren. Update-Installationen
+   brauchen denselben Pilot-Signierschlüssel. Die bestehende Release-CI ist
+   unverändert und erzeugt keine isolierte Pilot-APK.
+5. Auf dem Testgerät mit einem Testkonto anmelden. «Gerätecode anzeigen» öffnen.
+   Der Pilot-Admin gleicht Person, Testkonto und Code **persönlich** ab. Nur der
+   öffentliche Schlüssel, sein Fingerabdruck und die Konto-UID stehen im Code.
+   Der Admin speichert den geprüften Code vorübergehend als lokale JSON-Datei und
+   führt in seiner Zugangsumgebung mit den Pilotvariablen aus:
+   `node cloud-build/track-gateway/pilot-enroll.mjs approve /path/device-code.json`.
+   Zum Sperren: gleiches Kommando mit `revoke`. Pro Benutzer auf einem gemeinsam
+   genutzten Gerät ist eine eigene Freigabe nötig. Nach Freigabe in der APK
+   «Erneut prüfen» wählen. Der Server akzeptiert keine Selbstfreigabe.
 
-## Noch offen
+Das ist eine manuelle **Pilot-Gerätefreigabe**. Die APK erzeugt und nutzt einen
+hardwaregeschützten Android-Keystore-Schlüssel; der Server prüft Besitz und
+Freigabe des öffentlichen Schlüssels, nicht eigenständig die Hardware oder
+APK-Herkunft. Online gilt ein Widerruf ab der nächsten Anfrage. Ein bereits
+offline gespeicherter Zugriff kann bei Netzverlust bis zum Ablauf seiner
+maximal achtstündigen Offline-Freigabe bestehen. Das muss mit einem
+verlorenen/geteilten Testgerät geprüft werden.
 
-Gerätefreigabe ohne Store-Nachweis, separater Testserver, ein signierter
-Pilot-APK-Build und der Test auf zwei Android-Geräten. Keine Freischaltung
-produktiver Daten, bevor diese Abnahme abgeschlossen ist.
+## Abnahme vor Produktion
+
+- Zwei echte Android-Geräte, zwei Testkonten, mindestens eine testweise Sperre,
+  nach Kontowechsel keine fremde Galerie, vollständige Synchronisierung durch
+  KT-Übergabe in beide Richtungen. ZeroStock-Journal und Lagerbestand dürfen
+  dabei unverändert bleiben.
+- Kamera, Share, Neustart, offline Rückkehr, kalter Render-Start sowie
+  unbeabsichtigte Auth-/Datenzugriffe abnehmen. Keine Produktivbereitstellung,
+  bevor Geräteprüfung und Hosting-Schutz separat freigegeben wurden.

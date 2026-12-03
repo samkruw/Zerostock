@@ -52,19 +52,20 @@ function page(map,after){
 
 // The repository commits the callback's complete private subtree atomically.
 // All dependencies are supplied by the server adapter, never by an HTTP caller.
-export function createTrackService({verifyIdToken,decodeIntegrity,readProfile,repository,now=Date.now}){
+export function createTrackService({verifyIdToken,decodeIntegrity,verifyDevice,readProfile,repository,now=Date.now}){
   return async function execute({idToken,message,integrityToken}){
     if(typeof idToken!=='string'||idToken.length>16000||typeof message!=='string'||
        Buffer.byteLength(message)>600*1024||typeof integrityToken!=='string'||integrityToken.length>40000)fail(400,'Ungültige Anfrage.');
     const identity=await verifyIdToken(idToken);
     const uid=validId(identity.uid);
-    const verdict=await decodeIntegrity(integrityToken);
+    const verdict=verifyDevice?null:await decodeIntegrity(integrityToken);
     const time=now();
-    checkAttestation(verdict,requestHash(uid,idToken,message),time);
+    if(!verifyDevice)checkAttestation(verdict,requestHash(uid,idToken,message),time);
     let envelope;
     try{envelope=JSON.parse(message);}catch{fail(400,'Ungültige Anfrage.');}
     object(envelope);object(envelope.input);
     validId(envelope.nonce);
+    const checkDevice=verifyDevice?.({uid,idToken,message,integrityToken,envelope,time});
     const allowed=['authorize','list','sync','getGrants','setGrants'];
     if(!allowed.includes(envelope.action))fail(400,'Unbekannte Aktion.');
     const profile=await readProfile(uid);
@@ -80,6 +81,7 @@ export function createTrackService({verifyIdToken,decodeIntegrity,readProfile,re
     const nonceKey=digest(uid+'\n'+envelope.nonce);
     const executionId=randomUUID();
     return repository.transact(state=>{
+      checkDevice?.(state);
       state.grants??={};state.records??={};state.events??={};state.nonces??={};
       const rights=grants(profile,state.grants[uid]);
       for(const [key,entry] of Object.entries(state.nonces))if((typeof entry==='number'?entry:entry.expiresAt)<=time)delete state.nonces[key];

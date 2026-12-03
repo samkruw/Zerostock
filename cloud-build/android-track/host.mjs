@@ -36,7 +36,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
   const tabs = document.querySelectorAll('[data-track-tab]');
   const config = __ZEROSTOCK_TRACK_CONFIG__;
   const getUser = () => shell.state().firebase?.auth?.currentUser;
-  const gateway = createGatewayClient({getUser,endpoint:config.endpoint,cloudProjectNumber:config.cloudProjectNumber});
+  const gateway = createGatewayClient({getUser,endpoint:config.endpoint,cloudProjectNumber:config.cloudProjectNumber,pilotProjectId:config.pilotProjectId});
   let session, statusRevision=0;
   const planRef=document.getElementById('planRef');
   const planStatus=document.createElement('div');
@@ -97,6 +97,25 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
       const button = document.createElement('button');
       button.type = 'button'; button.className = 'btn'; button.textContent = 'Erneut prüfen';
       button.onclick = retry; panel.append(button);
+    }
+    if(config.pilotProjectId && config.endpoint && session && !session.pending){
+      const button=document.createElement('button');
+      button.type='button';button.className='btn';button.textContent='Gerätecode anzeigen';
+      button.onclick=async()=>{
+        const s=session;button.disabled=true;
+        try{
+          const code=await gateway.pairingCode();
+          if(!s?.isCurrent()||!panel.isConnected)return;
+          const label=document.createElement('label');
+          label.textContent='Dem Pilot-Admin persönlich zeigen. Enthält kein Passwort.';
+          const field=document.createElement('textarea');
+          field.readOnly=true;field.value=code;field.rows=4;
+          label.append(field);panel.append(label);field.focus();field.select();
+        }catch{
+          if(s?.isCurrent()&&panel.isConnected)detail.textContent='Gerätecode nicht verfügbar. Hardwaregeschützten Schlüssel prüfen.';
+        }
+      };
+      panel.append(button);
     }
     root.replaceChildren(panel);
   }

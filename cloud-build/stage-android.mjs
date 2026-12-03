@@ -24,21 +24,26 @@ assert(!html.includes('container-track.js'));
 assert(!(await fs.readFile(path.join(webDir,'sw.js'),'utf8')).includes('container-track'));
 const pilotConfigPath=process.env.ZEROSTOCK_PILOT_FIREBASE_CONFIG;
 const pilot=Boolean(pilotConfigPath);
-const injected = injectAndroidHtml(pilot ? pilotHtml(html,JSON.parse(await fs.readFile(pilotConfigPath,'utf8'))) : html);
+const pilotConfig=pilot?JSON.parse(await fs.readFile(pilotConfigPath,'utf8')):null;
+const injected=injectAndroidHtml(pilot?pilotHtml(html,pilotConfig):html);
 assert.notEqual(injected,html);
 assert(injected.includes('container-track.js'));
 
-const endpoint=process.env.ZEROSTOCK_TRACK_ENDPOINT||'';
+const regularEndpoint=process.env.ZEROSTOCK_TRACK_ENDPOINT||'';
+const pilotEndpoint=process.env.ZEROSTOCK_PILOT_ENDPOINT||'';
+const endpoint=pilot?pilotEndpoint:regularEndpoint;
 const cloudProjectNumber=process.env.ZEROSTOCK_TRACK_PROJECT_NUMBER||'';
-if(pilot && (endpoint || cloudProjectNumber)){
-  throw new Error('Pilot cannot use the existing Play Integrity gateway. Enrolment backend is not yet available.');
+if(pilot && (regularEndpoint || cloudProjectNumber))throw Error('Pilot cannot use the existing Play Integrity gateway.');
+if(!pilot && pilotEndpoint)throw Error('Set the separate pilot Firebase project before enabling a pilot endpoint.');
+if(pilot && pilotEndpoint && pilotEndpoint!=='https://'+pilotConfig.projectId+'.onrender.com/track'){
+  throw Error('Pilot requires its own matching Render HTTPS service URL.');
 }
-if(endpoint||cloudProjectNumber){
+if(!pilot && (endpoint||cloudProjectNumber)){
   const url=new URL(endpoint);
   assert(url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash,'Use a public HTTPS gateway URL.');
   assert(/^[1-9][0-9]{0,15}$/.test(cloudProjectNumber),'Use the Google Cloud project number.');
 }
-const trackConfig={endpoint,cloudProjectNumber};
+const trackConfig={endpoint,cloudProjectNumber,...(pilot?{pilotProjectId:pilotConfig.projectId}:{})};
 const bundle = await build({entryPoints:['android-track/host.mjs'],bundle:true,format:'iife',
   define:{__ZEROSTOCK_TRACK_CONFIG__:JSON.stringify(trackConfig)},
   platform:'browser',target:'es2022',legalComments:'inline',write:false});

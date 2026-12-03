@@ -3,6 +3,7 @@ import { registerPlugin, Capacitor } from '@capacitor/core';
 import { SecureStorage } from '@aparajita/capacitor-secure-storage';
 
 const integrity = registerPlugin('TrackIntegrity');
+const pilotDevice = registerPlugin('TrackPilotDevice');
 const eightHours = 8 * 60 * 60 * 1000;
 const names = ['read','write','photos','export','import'];
 
@@ -14,19 +15,22 @@ async function hash(text) {
   return btoa(String.fromCharCode(...new Uint8Array(digest))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/, '');
 }
 
-export function createGatewayClient({getUser,endpoint,cloudProjectNumber}) {
+export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotProjectId}) {
   const project = String(cloudProjectNumber || '');
   let url;
   try {
     const candidate = new URL(endpoint);
     if (candidate.protocol === 'https:' && !candidate.username && !candidate.password && !candidate.search && !candidate.hash) url = candidate.href;
   } catch { /* An unconfigured build cannot access protected data. */ }
+  const pilot=typeof pilotProjectId==='string' && /^zerostock-v6-pilot-[a-z0-9]{3,11}$/.test(pilotProjectId);
+  if (pilot && url && url!=='https://'+pilotProjectId+'.onrender.com/track') url=undefined;
+  const clockPlugin=pilot?pilotDevice:integrity;
   const blocked = new Set();
-  const cacheKey = uid => 'zs.track.lease.' + encodeURIComponent(url) + '.' + project + '.' + encodeURIComponent(uid);
+  const cacheKey = uid => 'zs.track.lease.' + encodeURIComponent(url) + '.' + (pilot?pilotProjectId:project) + '.' + encodeURIComponent(uid);
 
   function user() {
     const current = getUser();
-    if (!url || !/^[1-9][0-9]{0,15}$/.test(project) || Capacitor.getPlatform() !== 'android' || !current?.uid) throw denied();
+    if (!url || (!pilot && !/^[1-9][0-9]{0,15}$/.test(project)) || Capacitor.getPlatform() !== 'android' || !current?.uid) throw denied();
     return current;
   }
   const same = uid => { if (getUser()?.uid !== uid) throw denied('Sitzung beendet.'); };
@@ -46,16 +50,25 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber}) {
       await clear(uid);
       throw denied('Anmeldung nicht mehr gültig.',401);
     }
-    const message = JSON.stringify({action,input,nonce:crypto.randomUUID()});
-    const requestHash = await hash(JSON.stringify(['zerostock.track.v1',uid,token,message]));
+    const message = JSON.stringify({action,input,nonce:crypto.randomUUID(),...(pilot?{issuedAt:Date.now()}:{})});
     same(uid);
-    const proof = await integrity.attest({requestHash,cloudProjectNumber:project});
+    let proof;
+    if(pilot){
+      const device=await pilotDevice.publicIdentity();
+      same(uid);
+      const payload=JSON.stringify(['zerostock.track.pilot.v1',pilotProjectId,uid,token,message]);
+      const result=await pilotDevice.sign({payload});
+      proof=JSON.stringify([device.deviceId,result.signature]);
+    } else {
+      const requestHash=await hash(JSON.stringify(['zerostock.track.v1',uid,token,message]));
+      proof=(await integrity.attest({requestHash,cloudProjectNumber:project})).token;
+    }
     same(uid);
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(),20000);
+    const timeout = setTimeout(() => controller.abort(),pilot?75000:20000);
     try {
       response = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},
-        body:JSON.stringify({message,integrityToken:proof.token}), signal:controller.signal,
+        body:JSON.stringify({message,integrityToken:proof}), signal:controller.signal,
         credentials:'omit', cache:'no-store', redirect:'error'});
     } catch { throw denied('Container-Track-Dienst nicht erreichbar.',503); }
     finally { clearTimeout(timeout); }
@@ -80,7 +93,7 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber}) {
       const ttl = Math.min(grant.expiresAt-grant.issuedAt, eightHours);
       blocked.delete(uid);
       try {
-        const clock = await integrity.clock();
+        const clock = await clockPlugin.clock();
         await SecureStorage.set(key,{grant,boot:clock.boot,elapsed:clock.elapsed,ttl});
       } catch { /* Current online request can still proceed. */ }
       same(uid);
@@ -88,7 +101,7 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber}) {
     } catch (error) {
       if (!allowOffline || ![502,503,504].includes(error.status) || blocked.has(uid)) throw error;
       const cached = await SecureStorage.get(key);
-      const clock = await integrity.clock();
+      const clock = await clockPlugin.clock();
       const age = clock.elapsed - cached?.elapsed;
       if (!cached || cached.grant?.uid !== uid || clock.boot < 0 || cached.boot !== clock.boot ||
           !Number.isSafeInteger(age) || age < 0 || !Number.isSafeInteger(cached.ttl) || cached.ttl > eightHours || age >= cached.ttl) throw denied();
@@ -113,5 +126,12 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber}) {
     }while(recordsAfter||eventsAfter);
     return result;
   }
-  return {request, authorize, approve, sync:command=>request('sync',command), list};
+  async function pairingCode(){
+    if(!pilot)throw denied();
+    const {uid}=user();
+    const device=await pilotDevice.publicIdentity();
+    same(uid);
+    return JSON.stringify({uid,deviceId:device.deviceId,publicKey:device.publicKey});
+  }
+  return {request, authorize, approve, pairingCode, sync:command=>request('sync',command), list};
 }

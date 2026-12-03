@@ -6,7 +6,12 @@ const bundle=await build({entryPoints:[new URL('./gateway-client.mjs',import.met
     build.onResolve({filter:/^(@capacitor|@aparajita)\//},args=>({path:args.path,namespace:'fake'}));
     build.onLoad({filter:/.*/,namespace:'fake'},()=>({contents:`
       export const Capacitor={getPlatform:()=> 'android'};
-      export const registerPlugin=()=>({clock:async()=>({boot:1,elapsed:globalThis.gatewayTest.elapsed}),attest:async()=>({token:'test'})});
+      export const registerPlugin=()=>({
+        clock:async()=>({boot:1,elapsed:globalThis.gatewayTest.elapsed}),
+        attest:async()=>({token:'test'}),
+        publicIdentity:async()=>({deviceId:'fixture-device',publicKey:'fixture-public'}),
+        sign:async({payload})=>{globalThis.gatewayTest.payload=payload;return {signature:'fixture-signature'};}
+      });
       export const SecureStorage={
         set:async(k,v)=>globalThis.gatewayTest.cache.set(k,structuredClone(v)),
         get:async k=>globalThis.gatewayTest.cache.get(k),
@@ -30,4 +35,31 @@ test('token refresh network failure uses a valid offline lease but disabled acco
   error={code:'auth/user-disabled'};
   await assert.rejects(client.authorize({allowOffline:true}),{status:401});
   assert.equal(globalThis.gatewayTest.cache.size,0);
+});
+
+test('pilot submits a device signature over the account and exact message only to its own gateway',async t=>{
+  const originalFetch=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=originalFetch;delete globalThis.gatewayTest;});
+  globalThis.gatewayTest={cache:new Map(),elapsed:100};
+  const getUser=()=>({uid:'a',getIdToken:async()=> 'pilot-id-token'});
+  const pilotProjectId='zerostock-v6-pilot-t1x';
+  const endpoint='https://'+pilotProjectId+'.onrender.com/track';
+  let sent;
+  globalThis.fetch=async (url,init)=>{
+    sent=[url,init];
+    return {ok:true,json:async()=>({records:[]})};
+  };
+  const wrong=createGatewayClient({getUser,endpoint:'https://other.onrender.com/track',pilotProjectId});
+  await assert.rejects(wrong.request('list'),{status:403});
+  assert.equal(sent,undefined);
+  const client=createGatewayClient({getUser,endpoint,pilotProjectId});
+  assert.deepEqual(JSON.parse(await client.pairingCode()),{uid:'a',deviceId:'fixture-device',publicKey:'fixture-public'});
+  await client.request('list');
+  assert.equal(sent[0],endpoint);
+  const data=JSON.parse(sent[1].body);
+  const envelope=JSON.parse(data.message);
+  assert.equal(envelope.action,'list');
+  assert(Number.isSafeInteger(envelope.issuedAt));
+  assert.deepEqual(JSON.parse(globalThis.gatewayTest.payload),['zerostock.track.pilot.v1',pilotProjectId,'a','pilot-id-token',data.message]);
+  assert.deepEqual(JSON.parse(data.integrityToken),['fixture-device','fixture-signature']);
 });
