@@ -33,26 +33,30 @@ Produktionsregeln, Signierschlüssel oder API-Dienstkonten in der Testumgebung.
    Produktivprojekt und kein Wechsel auf Blaze. Die UID jedes Testkontos benötigt
    ein passendes `users/<uid>`-Profil; ein Testadmin kann den Testmitarbeitern
    anschliessend Container-Track-Rechte zuweisen.
-2. Den Render-Free-Webservice genau wie die Firebase-Projekt-ID benennen; die
-   Adresse muss `https://<pilotprojekt>.onrender.com/track` lauten. Keine
-   Zahlungsmethode hinzufügen. Im Workspace die Freigrenzen prüfen, bevor
-   der Service erstellt wird. Den sicheren Pilotzweig verwenden und automatische
-   Deployments deaktivieren. Build:
-   `npm ci --prefix cloud-build/track-gateway --no-audit --no-fund`.
-   Start: `node cloud-build/track-gateway/pilot-server.mjs`.
-   Bindung: `TRACK_BIND_HOST=0.0.0.0`; projektgebundene Werte
-   `TRACK_PROJECT_ID`, `TRACK_DATABASE_URL`; `GET /healthz` prüft den Prozess,
-   nicht die Firebase-Verbindung. Nur ein auf das Testprojekt beschränktes
-   Dienstkonto als vom Betreiber gebundener Secret-Dateipfad über
-   `GOOGLE_APPLICATION_CREDENTIALS`. Keine Schlüssel in Git, APK oder Chat.
-   Der Pilotserver verweigert Produktionsprojekte und fremde Datenbank-URLs.
+2. **Cloudflare Workers Free:** Nur den Pilotzweig als eigenen Worker
+   `zerostock-v6-pilot-sk26` bereitstellen. Keine Zahlungsdaten hinterlegen.
+   Die Konfiguration liegt in `cloud-build/track-gateway/wrangler.pilot.toml`;
+   Build und Laufzeit brauchen keine Node- oder Firebase-Admin-Abhängigkeiten.
+   Der Worker nutzt HTTPS zu Googles Token-API und Firebase; konkurrierende
+   Änderungen werden mit bedingten RTDB-Schreibzugriffen verarbeitet. Er sperrt
+   bei fehlender Berechtigung, und begrenzt den Pilot-Datenzustand auf 1 MiB.
+   Die separate Worker-Adresse hat das Format
+   `https://<pilotprojekt>.<workspace>.workers.dev/track`. Vorschau-URLs sind aus.
+   `GET /healthz` prüft nur die Laufzeit, nicht die Firebase-Verbindung.
+   Das dedizierte Dienstkonto muss zum selben Pilotprojekt gehören und braucht
+   RTDB-Schreibzugriff und Leserechte für Firebase-Auth-Konten
+   (`firebaseauth.users.get`). Seinen Schlüssel ausschliesslich als
+   Worker-Secret `TRACK_FIREBASE_SERVICE_ACCOUNT_JSON` hinterlegen. Kein
+   Export oder Upload in GitHub, Chat, APK oder normalen Variablenfeldern.
+   Die Regeln für Clientzugriffe bleiben unverändert; der direkte Zugriff
+   auf `containerTrack` bleibt für Clients gesperrt.
 3. Die öffentliche Firebase-Webkonfiguration inkl. `databaseURL` separat als
    JSON speichern. Sie ist **kein** Dienstkontoschlüssel. Quelle wiederherstellen:
    `node cloud-build/restore-source.mjs /absolute/new/pilot-src 6.0.0-beta.1`.
    Im wiederhergestellten Verzeichnis Node-Abhängigkeiten installieren und
    `npm run web:build` ausführen.
 4. Pilot für das eigene Projekt stagen:
-   `ZEROSTOCK_PILOT_FIREBASE_CONFIG=/absolute/path/pilot-web.json ZEROSTOCK_PILOT_ENDPOINT=https://<pilotprojekt>.onrender.com/track npm run track:android`.
+   `ZEROSTOCK_PILOT_FIREBASE_CONFIG=/absolute/path/pilot-web.json ZEROSTOCK_PILOT_ENDPOINT=https://<pilotprojekt>.<workspace>.workers.dev/track npm run track:android`.
    `ZEROSTOCK_TRACK_ENDPOINT` und `ZEROSTOCK_TRACK_PROJECT_NUMBER` bleiben leer.
    Native Vorbereitung in dieser Reihenfolge: `npx cap add android`,
    `npm run android:configure`, `node android-track/configure-pilot.mjs`,
@@ -86,7 +90,7 @@ verlorenen/geteilten Testgerät geprüft werden.
   nach Kontowechsel keine fremde Galerie, vollständige Synchronisierung durch
   KT-Übergabe in beide Richtungen. ZeroStock-Journal und Lagerbestand dürfen
   dabei unverändert bleiben.
-- Kamera, Share, Neustart, offline Rückkehr, kalter Render-Start sowie
+- Kamera, Share, Neustart, offline Rückkehr, kalter Worker-Start sowie
   unbeabsichtigte Auth-/Datenzugriffe abnehmen. Keine Produktivbereitstellung,
   bevor Geräteprüfung und Hosting-Schutz separat freigegeben wurden.
 
@@ -105,7 +109,7 @@ abgeschlossenen Lauf unter **Artifacts**.
   Für einen neuen Installtest die alte **Installtest-App** zuerst entfernen,
   niemals die Arbeits-App.
 - **Online-Pilot:** Erst nach Einrichtung des separaten Firebase- und
-  Render-Piloten die GitHub-Repository-Variablen
+  Cloudflare-Piloten die GitHub-Repository-Variablen
   `ZEROSTOCK_PILOT_FIREBASE_JSON`, `ZEROSTOCK_PILOT_ENDPOINT`,
   `ZEROSTOCK_PILOT_CERT_SHA256` und `ZEROSTOCK_PILOT_ONLINE=true` setzen.
   Nur `ZEROSTOCK_PILOT_KEYSTORE_BASE64`, `ZEROSTOCK_PILOT_KEY_ALIAS`,

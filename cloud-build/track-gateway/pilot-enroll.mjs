@@ -18,7 +18,7 @@ try{
   const db=getDatabase(app);
   if(action==='approve'){
     const user=(await db.ref('users/'+uid).get()).val();
-    if(!user||user.active===false||!['admin','employee'].includes(user.role))throw Error('Account is not eligible for the pilot.');
+    if(!user||user.active!==true||!['admin','employee'].includes(user.role))throw Error('Account is not eligible for the pilot.');
   }
   const result=await db.ref('containerTrack/pilotDevices/'+enrollId).transaction(existing=>{
     if(action==='revoke'&&!existing)return;

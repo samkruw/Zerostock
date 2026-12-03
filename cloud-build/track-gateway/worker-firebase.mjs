@@ -1,0 +1,125 @@
+import {createPrivateKey,createPublicKey,sign,verify} from 'node:crypto';
+import {fail,validId} from './policy.mjs';
+import {pilotServerConfiguration} from './pilot-device.mjs';
+
+const oauthURL='https://oauth2.googleapis.com/token';
+const googleKeys='https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+const scopes=['https://www.googleapis.com/auth/firebase.database','https://www.googleapis.com/auth/userinfo.email','https://www.googleapis.com/auth/identitytoolkit'].join(' ');
+const enc=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
+const maxState=1024*1024;
+
+async function boundedJson(response,limit){
+  const reader=response.body?.getReader();
+  if(!reader)fail(503,'Missing Firebase response');
+  let size=0;
+  const chunks=[];
+  try{
+    for(;;){
+      const {value,done}=await reader.read();
+      if(done)break;
+      size+=value.byteLength;
+      if(size>limit){void reader.cancel().catch(()=>{});fail(503,'Pilot data limit');}
+      chunks.push(value);
+    }
+  }finally{reader.releaseLock();}
+  return JSON.parse(Buffer.concat(chunks,size).toString('utf8'));
+}
+
+export function createRestTrackRepository(rtdb){
+  return {async transact(work){
+    for(let n=0;n<4;n++){
+      const current=await rtdb('containerTrack',{method:'GET',headers:{'X-Firebase-ETag':'true'}});
+      const etag=current.headers.get('etag');
+      if(!current.ok||!etag)fail(503,'Database unavailable');
+      const state=(await boundedJson(current,maxState))??{};
+      if(typeof state!=='object'||Array.isArray(state))fail(503,'Malformed pilot state');
+      const value=work(state), body=JSON.stringify(state);
+      if(Buffer.byteLength(body)>maxState)fail(503,'Pilot data limit');
+      const write=await rtdb('containerTrack',{method:'PUT',headers:{'If-Match':etag,'Content-Type':'application/json'},body});
+      void write.body?.cancel().catch(()=>{});
+      if(write.ok)return value;
+      if(write.status!==412)fail(503,'Database unavailable');
+    }
+    fail(409,'Concurrent change');
+  }};
+}
+
+export function createWorkerFirebase(env,{request=fetch,now=Date.now}={}){
+  const {projectId,databaseURL}=pilotServerConfiguration(env);
+  const acct=JSON.parse(env.TRACK_FIREBASE_SERVICE_ACCOUNT_JSON||'{}');
+  if(acct.type!=='service_account'||acct.project_id!==projectId||
+     !/^[a-z0-9-]+@/.test(acct.client_email||'')||!acct.client_email.endsWith('@'+projectId+'.iam.gserviceaccount.com'))
+    throw Error('A dedicated service account from the pilot project is required.');
+  const privateKey=createPrivateKey(acct.private_key);
+  const http=(url,opts={})=>request(url,{...opts,redirect:'error',signal:AbortSignal.timeout(9000)});
+  let token,keySet,keysUntil=0;
+  async function accessToken(){
+    const t=Math.floor(now()/1000);
+    if(token&&token.until>t+60)return token.value;
+    const assertion=enc({alg:'RS256',typ:'JWT'})+'.'+enc({iss:acct.client_email,scope:scopes,aud:oauthURL,iat:t,exp:t+3600});
+    const signature=sign('RSA-SHA256',Buffer.from(assertion),privateKey).toString('base64url');
+    const res=await http(oauthURL,{method:'POST',body:new URLSearchParams({
+      grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion:assertion+'.'+signature
+    })});
+    if(!res.ok)fail(503,'Firebase access unavailable');
+    const reply=await boundedJson(res,32768);
+    if(typeof reply.access_token!=='string'||!Number.isFinite(reply.expires_in)||reply.expires_in<=60)fail(503,'Firebase access unavailable');
+    token={value:reply.access_token,until:t+Math.min(3600,reply.expires_in)};
+    return token.value;
+  }
+
+  async function firebaseKey(kid){
+    if(!keySet||now()>=keysUntil){
+      const res=await http(googleKeys);
+      if(!res.ok)fail(503,'Firebase key set unavailable');
+      const body=await boundedJson(res,65536);
+      if(!Array.isArray(body.keys)||!body.keys.length)fail(503,'Firebase key set unavailable');
+      const maxAge=Number(/max-age=(\d+)/i.exec(res.headers.get('cache-control')||'')?.[1]||60);
+      keySet=new Map(body.keys.filter(k=>k.kty==='RSA'&&k.kid).map(k=>[k.kid,createPublicKey({key:k,format:'jwk'})]));
+      keysUntil=now()+Math.min(3600,Math.max(5,maxAge))*1000;
+    }
+    return keySet.get(kid);
+  }
+
+  async function verifyIdToken(value){
+    const parts=value.split('.');
+    let header,payload,authTime,uid;
+    try{
+      if(parts.length!==3||parts.some(p=>!/^[A-Za-z0-9_-]+$/.test(p)))throw Error();
+      [header,payload]=parts.slice(0,2).map(p=>JSON.parse(Buffer.from(p,'base64url').toString('utf8')));
+      const t=Math.floor(now()/1000);
+      authTime=payload.auth_time;
+      if(header.alg!=='RS256'||typeof header.kid!=='string'||!header.kid||header.kid.length>128||
+         payload.aud!==projectId||payload.iss!=='https://securetoken.google.com/'+projectId||
+         payload.firebase?.tenant!=null||!Number.isInteger(payload.exp)||payload.exp<=t||
+         !Number.isInteger(payload.iat)||payload.iat>t+5||!Number.isInteger(authTime)||authTime<1||authTime>t+5)
+        throw Error();
+      uid=validId(payload.sub);
+    }catch{fail(401,'Invalid Firebase ID token');}
+    const key=await firebaseKey(header.kid);
+    if(!key||!verify('RSA-SHA256',Buffer.from(parts[0]+'.'+parts[1]),key,Buffer.from(parts[2],'base64url')))
+      fail(401,'Invalid Firebase ID token');
+    const res=await http('https://identitytoolkit.googleapis.com/v1/projects/'+projectId+'/accounts:lookup',{
+      method:'POST',headers:{'Authorization':'Bearer '+await accessToken(),'Content-Type':'application/json'},body:JSON.stringify({localId:[uid]})
+    });
+    if(!res.ok)fail(503,'Account status unavailable');
+    const entry=(await boundedJson(res,128*1024)).users?.find(u=>u.localId===uid);
+    const validSince=Number(entry?.validSince);
+    if(!entry||entry.disabled===true||!Number.isInteger(validSince)||validSince<0||authTime<validSince)
+      fail(401,'Invalid Firebase account');
+    return {uid};
+  }
+
+  async function rtdb(path,{method='GET',headers={},body}={}){
+    const requestHeaders=new Headers(headers);
+    requestHeaders.set('Authorization','Bearer '+await accessToken());
+    return http(databaseURL+path+'.json',{method,headers:requestHeaders,body});
+  }
+
+  return {projectId,verifyIdToken,readProfile:async uid=>{
+    const res=await rtdb('users/'+encodeURIComponent(validId(uid)));
+    if(!res.ok)fail(503,'Profile unavailable');
+    const profile=await boundedJson(res,32768);
+    return profile?.active===true?profile:null;
+  },repository:createRestTrackRepository(rtdb)};
+}

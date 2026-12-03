@@ -43,13 +43,13 @@ test('pilot submits a device signature over the account and exact message only t
   globalThis.gatewayTest={cache:new Map(),elapsed:100};
   const getUser=()=>({uid:'a',getIdToken:async()=> 'pilot-id-token'});
   const pilotProjectId='zerostock-v6-pilot-t1x';
-  const endpoint='https://'+pilotProjectId+'.onrender.com/track';
+  const endpoint='https://'+pilotProjectId+'.pilot-account.workers.dev/track';
   let sent;
   globalThis.fetch=async (url,init)=>{
     sent=[url,init];
     return {ok:true,json:async()=>({records:[]})};
   };
-  const wrong=createGatewayClient({getUser,endpoint:'https://other.onrender.com/track',pilotProjectId});
+  const wrong=createGatewayClient({getUser,endpoint:'https://other.pilot-account.workers.dev/track',pilotProjectId});
   await assert.rejects(wrong.request('list'),{status:403});
   assert.equal(sent,undefined);
   const client=createGatewayClient({getUser,endpoint,pilotProjectId});

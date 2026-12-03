@@ -42,7 +42,7 @@ jobs:
         run: |
           set -euo pipefail
           node --test cloud-build/prepare-release.test.mjs cloud-build/restore-source.test.mjs
-          node --experimental-sqlite --test cloud-build/track-gateway/pilot-device.test.mjs cloud-build/track-gateway/service.test.mjs
+          node --experimental-sqlite --test cloud-build/track-gateway/pilot-device.test.mjs cloud-build/track-gateway/service.test.mjs cloud-build/track-gateway/worker.test.mjs
           src="$RUNNER_TEMP/zerostock-pilot/src"
           node cloud-build/restore-source.mjs "$src" 6.0.0-beta.1
           config="$RUNNER_TEMP/pilot-firebase.json"

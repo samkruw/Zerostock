@@ -1,5 +1,6 @@
 // This module is bundled exclusively into the installed Android asset set.
 import { registerPlugin, Capacitor } from '@capacitor/core';
+import {pilotWorkerEndpoint} from './pilot-endpoint.mjs';
 import { SecureStorage } from '@aparajita/capacitor-secure-storage';
 
 const integrity = registerPlugin('TrackIntegrity');
@@ -23,7 +24,7 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotPr
     if (candidate.protocol === 'https:' && !candidate.username && !candidate.password && !candidate.search && !candidate.hash) url = candidate.href;
   } catch { /* An unconfigured build cannot access protected data. */ }
   const pilot=typeof pilotProjectId==='string' && /^zerostock-v6-pilot-[a-z0-9]{3,11}$/.test(pilotProjectId);
-  if (pilot && url && url!=='https://'+pilotProjectId+'.onrender.com/track') url=undefined;
+  if (pilot && url && !pilotWorkerEndpoint(endpoint,pilotProjectId)) url=undefined;
   const clockPlugin=pilot?pilotDevice:integrity;
   const blocked = new Set();
   const cacheKey = uid => 'zs.track.lease.' + encodeURIComponent(url) + '.' + (pilot?pilotProjectId:project) + '.' + encodeURIComponent(uid);

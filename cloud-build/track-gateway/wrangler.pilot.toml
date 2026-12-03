@@ -1,0 +1,13 @@
+name = "zerostock-v6-pilot-sk26"
+main = "worker.mjs"
+compatibility_date = "2026-04-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = false
+
+[vars]
+TRACK_PROJECT_ID = "zerostock-v6-pilot-sk26"
+TRACK_DATABASE_URL = "https://zerostock-v6-pilot-sk26-default-rtdb.europe-west1.firebasedatabase.app"

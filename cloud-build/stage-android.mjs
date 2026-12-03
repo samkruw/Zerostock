@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
 import { injectAndroidHtml } from '../android-track/inject.mjs';
+import { pilotWorkerEndpoint } from '../android-track/pilot-endpoint.mjs';
 import { pilotHtml } from '../android-track/pilot.mjs';
 
 const sha = data => createHash('sha256').update(data).digest('hex');
@@ -35,8 +36,8 @@ const endpoint=pilot?pilotEndpoint:regularEndpoint;
 const cloudProjectNumber=process.env.ZEROSTOCK_TRACK_PROJECT_NUMBER||'';
 if(pilot && (regularEndpoint || cloudProjectNumber))throw Error('Pilot cannot use the existing Play Integrity gateway.');
 if(!pilot && pilotEndpoint)throw Error('Set the separate pilot Firebase project before enabling a pilot endpoint.');
-if(pilot && pilotEndpoint && pilotEndpoint!=='https://'+pilotConfig.projectId+'.onrender.com/track'){
-  throw Error('Pilot requires its own matching Render HTTPS service URL.');
+if(pilot && pilotEndpoint && !pilotWorkerEndpoint(pilotEndpoint,pilotConfig.projectId)){
+  throw Error('Pilot requires its own matching Cloudflare Workers HTTPS URL.');
 }
 if(!pilot && (endpoint||cloudProjectNumber)){
   const url=new URL(endpoint);

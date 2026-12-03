@@ -6,6 +6,7 @@ import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getDatabase} from 'firebase-admin/database';
 import {createTrackService} from './service.mjs';
 import {createFirebaseRepository} from './repository.mjs';
+import {createRestTrackRepository} from './worker-firebase.mjs';
 import {suggestWarehouseContainers, trackOrderStatuses} from '../android-track/model.mjs';
 import {createTrackStore} from '../android-track/store.mjs';
 import {appPackage,requestHash} from './policy.mjs';
@@ -77,7 +78,7 @@ test('real Firebase transactions synchronize two offline SQLite devices and resp
   assert((await b.listHistory('KT0007')).length>=3);
 });
 
-test('pilot P-256 devices synchronize KT on real RTDB and cannot backdate revocation',{skip:!host},async t=>{
+test('pilot P-256 devices synchronize KT over the Worker REST adapter against real RTDB and cannot backdate revocation',{skip:!host},async t=>{
   assert.match(host,/^(127\.0\.0\.1|localhost):\d+$/);
   const app=initializeApp({projectId:'demo-zerostock-articles',databaseURL:'https://demo-zerostock-articles.firebaseio.com',
     credential:{getAccessToken:async()=>({access_token:'owner',expires_in:3600})}},'pilot-gateway-test');
@@ -97,7 +98,12 @@ test('pilot P-256 devices synchronize KT on real RTDB and cannot backdate revoca
       [bId]:{uid:'b',active:true,publicKey:bKey.publicKey}
     }}});
   const execute=createTrackService({
-    repository:createFirebaseRepository(db),
+    repository:createRestTrackRepository((path,opts)=>{
+      const url=new URL('http://'+host+'/'+path+'.json');
+      url.searchParams.set('ns','demo-zerostock-articles');
+      url.searchParams.set('auth','owner'); // Emulator-only admin credential.
+      return fetch(url,{...opts,redirect:'error'});
+    }),
     readProfile:async uid=>(await db.ref('users/'+uid).get()).val(),
     verifyIdToken:async token=>({uid:token}),
     verifyDevice:createPilotDeviceVerifier(pilotProject)
