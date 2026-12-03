@@ -1,5 +1,5 @@
 import {startJob, stepsForMode, containerComplete, captureAllowed, galleryEntries, mayExport} from './workflow.mjs';
-import {normalizeKT, warehouseLinks} from './model.mjs';
+import {normalizeKT, warehouseLinks, suggestWarehouseContainers} from './model.mjs';
 
 function element(tag, cls, text) {
   const item = document.createElement(tag);
@@ -188,22 +188,45 @@ export function mountTrack(root, context) {
     const type=field(body,'Containertyp',container.type||'');
     const serial=field(body,'Seriennummer vom Etikett',container.number||'',{autocomplete:'off',maxlength:120});
     const row=actions(body);
-    const save=async()=>{
+    const suggestions=suggestWarehouseContainers(job.kt,{cartons:context.getCartons(),movements:context.getMovements()});
+    if(suggestions.length){
+      const select=element('select');
+      select.setAttribute('aria-label','Container aus ZeroStock wählen');
+      const initial=element('option','','Container aus ZeroStock wählen');
+      initial.value='';select.append(initial);
+      for(const [i,unit] of suggestions.entries()){
+        const option=element('option','',[unit.number,unit.type,unit.article].filter(Boolean).join(' · '));
+        option.value=String(i);select.append(option);
+      }
+      row.append(select);
+      button(row,'Aus ZeroStock übernehmen',async()=>{
+        await approve('write');
+        const unit=select.value===''?null:suggestions[Number(select.value)];
+        if(!unit) throw Error('Zuerst einen Container aus ZeroStock wählen.');
+        const current=suggestWarehouseContainers(job.kt,{cartons:context.getCartons(),movements:context.getMovements()});
+        if(!current.some(c=>c.cartonId===unit.cartonId && c.number===unit.number && c.type===unit.type)) {
+          throw Error('Die Zuordnung in ZeroStock hat sich geändert. Bitte Auftrag erneut öffnen.');
+        }
+        type.value=unit.type;serial.value=unit.number;
+        await save(unit);
+      });
+    }
+    const save=async(selected)=>{
       await approve('write');
       const typed=type.value.trim(), number=serial.value.trim();
       if(!typed||!number||/[\x00-\x1f\x7f]/.test(number))throw Error('Containertyp und Etikettennummer eingeben.');
       const matches=context.getCartons().filter(c=>Object.values(c.containerUnits||{}).some(unit=>unit.number===number));
-      const match=matches.find(c=>[c.name,c.article].includes(typed));
+      const match=matches.find(c=>[c.name,c.article].includes(typed) && (!selected || c.id===selected.cartonId));
       if(!/^\d{4}$/.test(number) && !match)throw Error('Vierstellige Nummer oder registrierte Seriennummer mit passendem Containertyp verwenden.');
       if(matches.length && !match)throw Error('Containertyp aus dem Seriennummernregister übernehmen: '+matches.map(c=>c.name||c.article).join(', '));
-      if(job.containers.some((c,i)=>i!==index && c.number===number && (c.type===typed || !match)))throw Error('Container ist im Vorgang bereits erfasst.');
+      if(job.containers.some((c,i)=>i!==index && c.number===number && (!match || (c.cartonId ? c.cartonId===match.id : c.type===typed))))throw Error('Container ist im Vorgang bereits erfasst.');
       const changed=structuredClone(job);
       Object.assign(changed.containers[index],{type:typed,number,cartonId:match?.id || null});
       await saveAndOpen(changed);
     };
     button(row,'Etikett scannen',async()=>{await approve('write');const value=await context.scanSerial();valid();if(value)serial.value=value;});
     button(row,'Schild per OCR lesen',async()=>{await approve('photos','write');const value=await media.recognizePlate();valid();if(value)serial.value=value;else notice.textContent='Kein eindeutiges Etikett erkannt. Nummer prüfen und eingeben.';},{permit:'photos'});
-    button(row,'Etikett übernehmen',save);
+    button(row,'Etikett übernehmen',()=>save());
   }
 
   async function saveAndOpen(record){

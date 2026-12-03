@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
 import { injectAndroidHtml } from '../android-track/inject.mjs';
+import { pilotHtml } from '../android-track/pilot.mjs';
 
 const sha = data => createHash('sha256').update(data).digest('hex');
 const webDir = 'www';
@@ -21,12 +22,17 @@ for (const name of allowed) pwa[name] = sha(await fs.readFile(path.join(webDir,n
 const html = await fs.readFile(path.join(webDir,'index.html'),'utf8');
 assert(!html.includes('container-track.js'));
 assert(!(await fs.readFile(path.join(webDir,'sw.js'),'utf8')).includes('container-track'));
-const injected = injectAndroidHtml(html);
+const pilotConfigPath=process.env.ZEROSTOCK_PILOT_FIREBASE_CONFIG;
+const pilot=Boolean(pilotConfigPath);
+const injected = injectAndroidHtml(pilot ? pilotHtml(html,JSON.parse(await fs.readFile(pilotConfigPath,'utf8'))) : html);
 assert.notEqual(injected,html);
 assert(injected.includes('container-track.js'));
 
 const endpoint=process.env.ZEROSTOCK_TRACK_ENDPOINT||'';
 const cloudProjectNumber=process.env.ZEROSTOCK_TRACK_PROJECT_NUMBER||'';
+if(pilot && (endpoint || cloudProjectNumber)){
+  throw new Error('Pilot cannot use the existing Play Integrity gateway. Enrolment backend is not yet available.');
+}
 if(endpoint||cloudProjectNumber){
   const url=new URL(endpoint);
   assert(url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash,'Use a public HTTPS gateway URL.');
@@ -48,5 +54,5 @@ for (const name of allowed) {
 }
 await fs.writeFile(path.join(androidDir,'container-track.js'),bundle.outputFiles[0].contents);
 const android = {...pwa,'index.html':sha(injected),'container-track.js':sha(bundle.outputFiles[0].contents)};
-await fs.writeFile('track-asset-hashes.json',JSON.stringify({pwa,android},null,2)+'\n');
+await fs.writeFile('track-asset-hashes.json',JSON.stringify({pwa,android,...(pilot?{variant:'pilot'}:{})},null,2)+'\n');
 console.log('Android module staged; validated separate PWA allowlist.');

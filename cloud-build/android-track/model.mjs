@@ -28,6 +28,44 @@ export function warehouseLinks(kt, {movements = [], cartons = []}, jobs = []) {
   return {movements: related, articles: cartons.filter(c => movedArticles.has(c.id)), units};
 }
 
+// Suggestions come only from the exact KT in ZeroStock, not from another
+// article that happens to reuse a physical label or from existing Track jobs.
+export function suggestWarehouseContainers(kt, {movements = [], cartons = []}) {
+  const moved = new Map();
+  for (const move of movements) {
+    if (!matchesKT(move.reference, kt) || !Array.isArray(move.serialNumbers)) continue;
+    if (!moved.has(move.cartonId)) moved.set(move.cartonId, new Set());
+    for (const number of move.serialNumbers) moved.get(move.cartonId).add(number);
+  }
+  const choices = new Map();
+  for (const article of cartons) {
+    const type = article.name || article.article;
+    if (!article.id || !type) continue;
+    for (const unit of Object.values(article.containerUnits || {})) {
+      if (typeof unit?.number !== 'string' || !unit.number) continue;
+      if (!matchesKT(unit.reference, kt) && !moved.get(article.id)?.has(unit.number)) continue;
+      choices.set(JSON.stringify([article.id, unit.number]), {
+        cartonId:article.id, number:unit.number, type, article:article.article
+      });
+    }
+  }
+  return [...choices.values()];
+}
+
+// Deliberately excludes photos and permissions: the caller must check the
+// current read grant, and only operational container status appears here.
+export function trackOrderStatuses(kt, jobs = []) {
+  const result = [];
+  for (const job of [...jobs].sort((a,b)=>(b.updatedAt || 0)-(a.updatedAt || 0))) {
+    if (!matchesKT(job.kt,kt) || !['delivery','return'].includes(job.mode)) continue;
+    for (const container of job.containers || []) {
+      if (typeof container?.number !== 'string' || !container.number) continue;
+      result.push({number:container.number,type:container.type,mode:job.mode,completed:Boolean(container.completedAt)});
+    }
+  }
+  return result;
+}
+
 export function jobKt(job) {
   return normalizeKT(job.kt ?? (job.mode === 'delivery' ? job.deliveryMeta?.zrh : job.reference));
 }

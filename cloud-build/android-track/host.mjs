@@ -3,6 +3,7 @@ import { createTrackStore } from './store.mjs';
 import { createMedia } from './media.mjs';
 import * as migration from './migration.mjs';
 import { createGatewayClient } from './gateway-client.mjs';
+import { trackOrderStatuses } from './model.mjs';
 import { attachGrantEditor } from './grant-editor.mjs';
 
 function scanLabel(shell, signal) {
@@ -36,7 +37,36 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
   const config = __ZEROSTOCK_TRACK_CONFIG__;
   const getUser = () => shell.state().firebase?.auth?.currentUser;
   const gateway = createGatewayClient({getUser,endpoint:config.endpoint,cloudProjectNumber:config.cloudProjectNumber});
-  let session;
+  let session, statusRevision=0;
+  const planRef=document.getElementById('planRef');
+  const planStatus=document.createElement('div');
+  planStatus.hidden=true;
+  planStatus.setAttribute('aria-live','polite');
+  document.getElementById('calculatePlan').insertAdjacentElement('afterend',planStatus);
+  function clearPlanStatus() {
+    statusRevision++;
+    planStatus.replaceChildren();
+    planStatus.hidden=true;
+  }
+  async function showPlanStatus(s) {
+    if (s !== session) return;
+    clearPlanStatus();
+    const ref=planRef.value.trim();
+    if (!s?.can('read') || !/^KT[\s-]*\d+$/i.test(ref)) return;
+    const revision=statusRevision;
+    const order=await s.store.getOrder(ref);
+    if (revision!==statusRevision || !s.can('read') || planRef.value.trim()!==ref) return;
+    const entries=trackOrderStatuses(ref,order?.jobs);
+    if(!entries.length)return;
+    const title=document.createElement('p');title.className='note';title.textContent='Container Track · '+order.kt;
+    planStatus.append(title);
+    for(const {number,type,mode,completed} of entries){
+      const row=document.createElement('p');row.className='note';
+      row.textContent=[number,type,mode==='return'?'Retoure':'Lieferung',completed?'Dokumentiert':'In Arbeit'].filter(Boolean).join(' · ');
+      planStatus.append(row);
+    }
+    planStatus.hidden=false;
+  }
   function closeView(s) {
     s.view?.abort();
     s.cleanup?.();
@@ -45,6 +75,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
     root.replaceChildren();
   }
   function dispose() {
+    clearPlanStatus();
     if (!session) return;
     const s = session;
     session = null;
@@ -96,7 +127,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
     const keys=['read','write','photos','export','import'];
     const changed=s.grant && keys.some(key=>s.grant.permissions?.[key]!==grant?.permissions?.[key]);
     s.grant=grant;
-    if(changed){closeView(s);s.media?.dispose?.();}
+    if(changed){clearPlanStatus();closeView(s);s.media?.dispose?.();}
   }
   async function authorize(s) {
     if (session !== s || s.pending) return;
@@ -109,9 +140,9 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
       s.message = 'Für dieses Konto fehlt die Freigabe für Container Track.';
       clearTimeout(s.expiry);
       if (grant.expiresAt > Date.now()) s.expiry = setTimeout(() => {
-        if (session === s) { s.grant = null; closeView(s); authorize(s); }
+        if (session === s) { s.grant = null; clearPlanStatus(); closeView(s); authorize(s); }
       }, grant.expiresAt - Date.now());
-      if (s.can('read') && navigator.onLine) s.store.sync().catch(() => {});
+      if (s.can('read') && navigator.onLine) s.store.sync().then(()=>showPlanStatus(s)).catch(() => {});
     } catch {
       acceptGrant(s,null);
       s.message = config.endpoint ? 'Die Freigabe für dieses Gerät oder Konto ist derzeit nicht verfügbar.' :
@@ -147,13 +178,15 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
   }
   document.getElementById('calculatePlan').addEventListener('click',async () => {
     const s=session;
-    const kt=document.getElementById('planRef').value.trim();
+    const kt=planRef.value.trim();
+    await showPlanStatus(s).catch(()=>{});
     if (!s?.can('write') || !/^KT[\s-]*\d+$/i.test(kt) || !document.getElementById('planInstruction').value) return;
     const quantity=Number(document.getElementById('planQty').value);
     if (!Number.isSafeInteger(quantity) || quantity < 1) return;
     try { await s.approve('write'); await s.store.ensureOrder(kt,{source:'warehouse'}); }
     catch { if (s.isCurrent()) shell.toast('Container Track','KT-Auftrag konnte nicht gespeichert werden.'); }
   });
+  planRef.addEventListener('input',clearPlanStatus);
   window.addEventListener('online',()=>{ if (session) authorize(session); });
   document.addEventListener('visibilitychange',()=>{ if (!document.hidden) {refresh(); if (session) authorize(session);} });
   return refresh;

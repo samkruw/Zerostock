@@ -5,6 +5,7 @@ import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getDatabase} from 'firebase-admin/database';
 import {createTrackService} from './service.mjs';
 import {createFirebaseRepository} from './repository.mjs';
+import {suggestWarehouseContainers, trackOrderStatuses} from '../android-track/model.mjs';
 import {createTrackStore} from '../android-track/store.mjs';
 import {appPackage,requestHash} from './policy.mjs';
 
@@ -24,7 +25,7 @@ test('real Firebase transactions synchronize two offline SQLite devices and resp
     credential:{getAccessToken:async()=>({access_token:'owner',expires_in:3600})}},'gateway-test');
   const db=getDatabase(app);
   t.after(()=>deleteApp(app));
-  await db.ref().set({users:{admin:{role:'admin'},a:{role:'employee'},b:{role:'employee'}},cartons:{C:{stock:100}},containerTrack:{grants:{a:all,b:all}}});
+  await db.ref().set({users:{admin:{role:'admin'},a:{role:'employee'},b:{role:'employee'}},cartons:{C:{stock:100,name:'Pilot-Container',containerUnits:{test:{number:'0003', reference:'KT0007'}}}},containerTrack:{grants:{a:all,b:all}}});
   const execute=createTrackService({repository:createFirebaseRepository(db),
     readProfile:async uid=>(await db.ref('users/'+uid).get()).val(),
     verifyIdToken:async token=>({uid:token}),
@@ -45,11 +46,19 @@ test('real Firebase transactions synchronize two offline SQLite devices and resp
   await Promise.all([a.sync(),b.sync()]);
   const roots=(await db.ref('containerTrack/records').get()).val();
   assert.equal(Object.keys(roots).length,1);
-  const initial={jobId:'job',mode:'return',reference:'0001',containers:[]};
+  const carton={id:'C',...(await db.ref('cartons/C').get()).val()};
+  const selected=suggestWarehouseContainers('KT0007',{cartons:[carton]})[0];
+  assert.equal(selected.number,'0003');
+  const initial={jobId:'job',mode:'return',reference:'0001',containers:[
+    {number:selected.number,type:selected.type,cartonId:selected.cartonId,completedAt:Date.now()}
+  ]};
   await a.saveJob('KT0007',initial);
   loseResponse=true;await assert.rejects(a.sync(),/Lost response/);await a.sync();
   assert.equal(Object.keys((await db.ref('containerTrack/events').get()).val()).length,3);
   await b.sync();
+  assert.deepEqual(trackOrderStatuses('KT0007',(await b.getOrder('KT0007')).jobs),[
+    {number:'0003',type:'Pilot-Container',mode:'return',completed:true}
+  ]);
   const beforeA=await a.getJob('job'),beforeB=await b.getJob('job');
   await a.saveJob('KT0007',{...beforeA,reference:'first'});
   await b.saveJob('KT0007',{...beforeB,reference:'second'});

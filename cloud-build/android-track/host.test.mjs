@@ -7,7 +7,7 @@ const result=await build({entryPoints:[new URL('./host.mjs',import.meta.url).pat
     build.onResolve({filter:/\.\/(ui|store|media|migration|gateway-client|grant-editor)\.mjs$/},args=>({path:args.path,namespace:'fake'}));
     build.onLoad({filter:/.*/,namespace:'fake'},()=>({contents:`
       export function mountTrack(root,context){bridge.context=context;bridge.mounts++;return ()=>{bridge.cleanups++;};}
-      export function createTrackStore(){return {sync:async()=>({})};}
+      export function createTrackStore(){return {sync:async()=>({}),getOrder:async()=>bridge.order};}
       export function createMedia(){return {dispose(){bridge.disposals++;}};}
       export function createGatewayClient(){return {
         authorize:async()=>structuredClone(bridge.grant),
@@ -21,8 +21,11 @@ const result=await build({entryPoints:[new URL('./host.mjs',import.meta.url).pat
     `}));
   }}]});
 function setup(){
-  const element=()=>({children:[],classList:{contains:()=>false},append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;},addEventListener(){}});
-  const nodes=Object.fromEntries(['appShell','containerTrackView','calculatePlan'].map(id=>[id,element()]));
+  const element=()=>({children:[],listeners:{},classList:{contains:()=>false},
+    append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;},
+    addEventListener(name,fn){this.listeners[name]=fn;},setAttribute(){},
+    insertAdjacentElement(_,neighbor){this.after=neighbor;}});
+  const nodes=Object.fromEntries(['appShell','containerTrackView','calculatePlan','planRef','planInstruction'].map(id=>[id,element()]));
   const state={user:{uid:'a',role:'employee'},firebase:{auth:{currentUser:{uid:'a'}}},cartons:[],movements:[]};
   const bridge={mounts:0,cleanups:0,disposals:0,grant:{uid:'a',permissions:{read:true,write:true,photos:true,export:true,import:true},expiresAt:Date.now()+60000}};
   const window={addEventListener(){}};
@@ -54,4 +57,22 @@ test('a late approval from a previous account session cannot clear the new view'
   assert.equal(bridge.mounts,2);assert.equal(bridge.cleanups,1);
   finish();await assert.rejects(approval);
   assert.equal(bridge.mounts,2);assert.equal(bridge.cleanups,1);
+});
+
+test('planner shows metadata only while the current user has access and clears it on KT edits',async()=>{
+  const {bridge,nodes}=setup();await new Promise(setImmediate);
+  bridge.order={kt:'KT0007',jobs:[{kt:'KT0007',mode:'delivery',containers:[{number:'0003',type:'A',photos:{secret:'do not show'}}]}]};
+  nodes.planRef.value='KT0007';
+  await nodes.calculatePlan.listeners.click();
+  const result=nodes.calculatePlan.after;
+  assert.equal(result.hidden,false);
+  assert.deepEqual(result.children.map(el=>el.textContent),['Container Track · KT0007','0003 · A · Lieferung · In Arbeit']);
+  nodes.planRef.listeners.input();
+  assert.equal(result.hidden,true);
+  assert.equal(result.children.length,0);
+  await nodes.calculatePlan.listeners.click();
+  bridge.grant.permissions.read=false;
+  await assert.rejects(bridge.context.approve('read'),/Denied/);
+  assert.equal(result.hidden,true);
+  assert.equal(result.children.length,0);
 });
