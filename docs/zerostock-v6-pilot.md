@@ -61,8 +61,7 @@ Produktionsregeln, Signierschlüssel oder API-Dienstkonten in der Testumgebung.
    Bild-Assets und Versionswerte wie im bestehenden Build ergänzen. Separat
    bauen und mit einem ausschliesslich für den Pilot bestimmten Schlüssel
    signieren, Paketname und Signatur kontrollieren. Update-Installationen
-   brauchen denselben Pilot-Signierschlüssel. Die bestehende Release-CI ist
-   unverändert und erzeugt keine isolierte Pilot-APK.
+   brauchen denselben Pilot-Signierschlüssel. Die bisherige Release-CI bleibt unverändert. Der separate GitHub-Workflow unten ist für die Pilot-APK zuständig.
 5. Auf dem Testgerät mit einem Testkonto anmelden. «Gerätecode anzeigen» öffnen.
    Der Pilot-Admin gleicht Person, Testkonto und Code **persönlich** ab. Nur der
    öffentliche Schlüssel, sein Fingerabdruck und die Konto-UID stehen im Code.
@@ -90,3 +89,29 @@ verlorenen/geteilten Testgerät geprüft werden.
 - Kamera, Share, Neustart, offline Rückkehr, kalter Render-Start sowie
   unbeabsichtigte Auth-/Datenzugriffe abnehmen. Keine Produktivbereitstellung,
   bevor Geräteprüfung und Hosting-Schutz separat freigegeben wurden.
+
+## APK über GitHub Actions
+
+Der Workflow **ZeroStock V6 Pilot APK** läuft bei passenden Änderungen
+ausschliesslich im Zweig `feat/v6-pilot-kt-sync`. Er schreibt eine geprüfte
+Release-APK samt SHA-256-Datei als Actions-Artefakt (kein öffentlicher Release,
+keine Bereitstellung und keine Datenbankänderung). Die APK liegt im
+abgeschlossenen Lauf unter **Artifacts**.
+
+- **Ohne Online-Freigabe:** `ZeroStock-v6-Installtest.apk` hat eine eigene
+  Installations-ID und keine Android-Internetberechtigung. Sie zeigt nur eine
+  Startbestätigung; sie ersetzt weder Arbeits-App noch den späteren Online-Pilot.
+  Der Signaturschlüssel wird für diesen reinen Installtest pro Lauf neu erzeugt.
+  Für einen neuen Installtest die alte **Installtest-App** zuerst entfernen,
+  niemals die Arbeits-App.
+- **Online-Pilot:** Erst nach Einrichtung des separaten Firebase- und
+  Render-Piloten die GitHub-Repository-Variablen
+  `ZEROSTOCK_PILOT_FIREBASE_JSON`, `ZEROSTOCK_PILOT_ENDPOINT`,
+  `ZEROSTOCK_PILOT_CERT_SHA256` und `ZEROSTOCK_PILOT_ONLINE=true` setzen.
+  Nur `ZEROSTOCK_PILOT_KEYSTORE_BASE64`, `ZEROSTOCK_PILOT_KEY_ALIAS`,
+  `ZEROSTOCK_PILOT_KEYSTORE_PASSWORD` und `ZEROSTOCK_PILOT_KEY_PASSWORD`
+  gehören in Actions Secrets. Keine Schlüssel in Dateien oder den Chat kopieren.
+  Der Workflow prüft den erwarteten Zertifikatsfingerabdruck und verweigert
+  das produktive ZeroStock-Zertifikat. Immer denselben separaten Pilot-Schlüssel
+  für spätere Pilot-Updates behalten. Nach Konfiguration kann ein erneuter
+  Lauf oder ein passender Push auf den Pilotzweig den Online-Build erzeugen.

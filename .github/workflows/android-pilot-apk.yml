@@ -1,0 +1,153 @@
+name: ZeroStock V6 Pilot APK
+
+on:
+  push:
+    branches: [feat/v6-pilot-kt-sync]
+    paths:
+      - .github/workflows/android-pilot-apk.yml
+      - .github/scripts/v6-apk-assets.py
+      - cloud-build/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zerostock-v6-pilot-apk
+  cancel-in-progress: true
+
+jobs:
+  build-pilot:
+    if: github.ref == 'refs/heads/feat/v6-pilot-kt-sync'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ONLINE: ${{ vars.ZEROSTOCK_PILOT_ONLINE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Verify source and prepare isolated Firebase configuration
+        env:
+          PILOT_WEB_CONFIG: ${{ vars.ZEROSTOCK_PILOT_FIREBASE_JSON }}
+          PILOT_ENDPOINT: ${{ vars.ZEROSTOCK_PILOT_ENDPOINT }}
+        run: |
+          set -euo pipefail
+          node --test cloud-build/prepare-release.test.mjs cloud-build/restore-source.test.mjs
+          node --experimental-sqlite --test cloud-build/track-gateway/pilot-device.test.mjs cloud-build/track-gateway/service.test.mjs
+          src="$RUNNER_TEMP/zerostock-pilot/src"
+          node cloud-build/restore-source.mjs "$src" 6.0.0-beta.1
+          config="$RUNNER_TEMP/pilot-firebase.json"
+          if [[ "$ONLINE" == true ]]; then
+            [[ -n "$PILOT_WEB_CONFIG" && -n "$PILOT_ENDPOINT" ]]
+            printf '%s\n' "$PILOT_WEB_CONFIG" > "$config"
+            echo 'APK_MODE=online' >> "$GITHUB_ENV"
+            echo 'APK_PACKAGE=ch.zerogen.zerostock.pilot' >> "$GITHUB_ENV"
+          else
+            printf '%s\n' '{"apiKey":"fixture-not-a-live-key","authDomain":"zerostock-v6-pilot-demo1.firebaseapp.com","databaseURL":"https://zerostock-v6-pilot-demo1-default-rtdb.europe-west1.firebasedatabase.app","projectId":"zerostock-v6-pilot-demo1","messagingSenderId":"1234","appId":"1:1234:web:0123456789abc"}' > "$config"
+            echo 'APK_MODE=installcheck' >> "$GITHUB_ENV"
+            echo 'APK_PACKAGE=ch.zerogen.zerostock.pilot.installcheck' >> "$GITHUB_ENV"
+          fi
+          printf 'ZS_SRC=%s\nZEROSTOCK_PILOT_FIREBASE_CONFIG=%s\n' "$src" "$config" >> "$GITHUB_ENV"
+
+      - name: Test and stage Android assets
+        working-directory: ${{ env.ZS_SRC }}
+        env:
+          ZEROSTOCK_PILOT_ENDPOINT: ${{ vars.ZEROSTOCK_PILOT_ONLINE == 'true' && vars.ZEROSTOCK_PILOT_ENDPOINT || '' }}
+        run: |
+          npm install --no-audit --no-fund
+          npm run web:build
+          npm run test:all
+          npm run track:android
+          node --experimental-sqlite --test android-track/*.test.mjs
+
+      - name: Prepare native project and isolate app ID
+        working-directory: ${{ env.ZS_SRC }}
+        env:
+          ZEROSTOCK_VERSION_NAME: 6.0.0-beta.1
+          ZEROSTOCK_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          npx cap add android
+          npm run android:configure
+          node android-track/configure-pilot.mjs
+          node android-track/media-native/configure.mjs android
+          node android-track/pilot-native/configure.mjs
+          if [[ "$APK_MODE" == installcheck ]]; then
+            node android-track/configure-installcheck.mjs
+          fi
+          npm run assets:android
+          npx cap sync android
+          node scripts/configure-release.mjs
+
+      - name: Assemble unsigned release APK
+        working-directory: ${{ env.ZS_SRC }}/android
+        run: bash "$GITHUB_WORKSPACE/cloud-build/build-android.sh"
+
+      - name: Sign and verify isolated APK
+        working-directory: ${{ env.ZS_SRC }}
+        env:
+          PILOT_KEYSTORE: ${{ secrets.ZEROSTOCK_PILOT_KEYSTORE_BASE64 }}
+          PILOT_ALIAS: ${{ secrets.ZEROSTOCK_PILOT_KEY_ALIAS }}
+          PILOT_STOREPASS: ${{ secrets.ZEROSTOCK_PILOT_KEYSTORE_PASSWORD }}
+          PILOT_KEYPASS: ${{ secrets.ZEROSTOCK_PILOT_KEY_PASSWORD }}
+          EXPECTED_PILOT_SHA256: ${{ vars.ZEROSTOCK_PILOT_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore="$RUNNER_TEMP/pilot-signing.p12"
+          trap 'rm -f "$keystore"' EXIT
+          if [[ "$APK_MODE" == online ]]; then
+            [[ -n "$PILOT_KEYSTORE" && -n "$PILOT_ALIAS" && -n "$PILOT_STOREPASS" && -n "$PILOT_KEYPASS" ]]
+            [[ "$EXPECTED_PILOT_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]
+            printf '%s' "$PILOT_KEYSTORE" | base64 --decode > "$keystore"
+            out="ZeroStock-v6-Pilot.apk"
+          else
+            PILOT_ALIAS=installcheck
+            PILOT_STOREPASS="$(openssl rand -hex 24)"
+            echo "::add-mask::$PILOT_STOREPASS"
+            PILOT_KEYPASS="$PILOT_STOREPASS"
+            keytool -genkeypair -alias "$PILOT_ALIAS" -keyalg RSA -keysize 2048 -validity 3650 \
+              -dname 'CN=ZeroStock Installcheck' -keystore "$keystore" -storetype PKCS12 \
+              -storepass "$PILOT_STOREPASS" -keypass "$PILOT_KEYPASS"
+            out="ZeroStock-v6-Installtest.apk"
+          fi
+          export PILOT_STOREPASS PILOT_KEYPASS
+          toolpath="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$toolpath/apksigner" sign --ks "$keystore" --ks-key-alias "$PILOT_ALIAS" --ks-pass env:PILOT_STOREPASS \
+              --key-pass env:PILOT_KEYPASS --out "$out" android/app/build/outputs/apk/release/app-release-unsigned.apk
+          sig="$("$toolpath/apksigner" verify --verbose --print-certs "$out")"
+          cert="$(sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: ([[:xdigit:]]{64})$/\2/p' <<<"$sig" | sort -u)"
+          [[ "$cert" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$cert" != ea278794174af099e57faae01bc8c209a0fbc4fd95dfb3b702d8fa75a9436f8a ]]
+          grep -Fxq 'Number of signers: 1' <<<"$sig"
+          grep -Fxq 'Verified using v2 scheme (APK Signature Scheme v2): true' <<<"$sig"
+          if [[ "$APK_MODE" == online ]]; then
+            [[ "$cert" == "${EXPECTED_PILOT_SHA256,,}" ]]
+          fi
+          badging="$("$toolpath/aapt" dump badging "$out")"
+          grep -Fq "package: name='$APK_PACKAGE' versionCode='$GITHUB_RUN_NUMBER' versionName='6.0.0-beta.1'" <<<"$badging"
+          if grep -q 'application-debuggable' <<<"$badging"; then exit 1; fi
+          if [[ "$APK_MODE" == installcheck ]]; then
+            if grep -q 'android.permission.INTERNET' <<<"$badging"; then exit 1; fi
+          fi
+          python3 "$GITHUB_WORKSPACE/.github/scripts/v6-apk-assets.py" . "$out"
+          sha256sum "$out" > "$out.sha256"
+          sha256sum -c "$out.sha256"
+          printf 'APK_FILE=%s\n' "$out" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZeroStock-v6-${{ env.APK_MODE }}
+          path: |
+            ${{ env.ZS_SRC }}/${{ env.APK_FILE }}
+            ${{ env.ZS_SRC }}/${{ env.APK_FILE }}.sha256
+          if-no-files-found: error
+          retention-days: 14
