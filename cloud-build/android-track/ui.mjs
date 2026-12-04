@@ -27,7 +27,11 @@ function field(parent, title, value='', opts={}) {
 }
 function note(parent,text) {parent.append(element('p','note',text));}
 function date(value) {return value?new Date(value).toLocaleString('de-CH'):'–';}
-function label(job) {return (job.mode==='return'?'Retoure':'Lieferung')+' · '+job.reference+(jobDate(job)?' · '+formatOperationDate(jobDate(job)):'');}
+function label(job) {
+  const isReturn=job.mode==='return';
+  const ref=isReturn&&job.reference===job.returnMeta?.order?'':job.reference;
+  return [isReturn?'Retoure':'Lieferung',ref,formatOperationDate(jobDate(job))].filter(Boolean).join(' · ');
+}
 // Android paste/scans can add invisible formatting characters to a numeric label.
 function cleanLabelNumber(value){
   const text=value.trim();
@@ -104,25 +108,32 @@ export function mountTrack(root, context) {
   function back(parent,action=overview) {button(actions(parent),'Zurück',action);}
   async function overview() {
     await approve('read');
-    const orders=await store.listOrders(); const jobs=await store.listJobs();await reloadTimers();
+    const [orders,jobs]=await Promise.all([store.listOrders(),store.listJobs(),reloadTimers()]);
     valid(); const body=page('KT-Aufträge');
     const search=field(body,'Auftrag, Referenz oder Container suchen',query,{type:'search'});
     const row=actions(body);
     button(row,'Lieferung erfassen',()=>setup('delivery'),{permit:'write',primary:true});
     button(row,'Retoure erfassen',()=>setup('return'),{permit:'write'});
     button(row,'Backup importieren',importPage,{permit:'import'});
-    button(row,'Synchronisieren',async()=>{await approve('read');const result=await context.sync();await overview();notice.textContent=result.blocked?'Einige Änderungen warten auf Berechtigungen oder eine Konfliktklärung.':'Synchronisierung abgeschlossen.';});
+    button(row,'Synchronisieren',async()=>{notice.textContent='Synchronisierung läuft …';await approve('read');const result=await context.sync();await overview();notice.textContent=result.blocked?'Einige Änderungen warten auf Berechtigungen oder eine Konfliktklärung.':'Synchronisierung abgeschlossen.';});
     const results=element('div','serialList');body.append(results);
+    const byKT=new Map();
+    for(const j of jobs){
+      if(!byKT.has(j.kt))byKT.set(j.kt,{count:0,terms:[]});
+      const related=byKT.get(j.kt);related.count++;
+      related.terms.push(j.reference,jobDate(j),formatOperationDate(jobDate(j)),j.deliveryMeta?.order,j.returnMeta?.order,j.deliveryMeta?.zrh);
+      for(const c of j.containers||[])related.terms.push(c.number,c.type);
+    }
+    const searchEntries=orders.map(({kt:key})=>{
+      const related=byKT.get(key);
+      return {key,count:related?.count||0,terms:[key,...(related?.terms||[])].map(v=>String(v??'').toLocaleLowerCase())};
+    });
     function filter() {
       query=search.value; const term=query.trim().toLocaleLowerCase();
       results.replaceChildren();
-      for(const entry of orders) {
-        const key=entry.kt;
-        const related=jobs.filter(j=>j.kt===key);
-        const values=[key,...related.flatMap(j=>[j.reference,jobDate(j),formatOperationDate(jobDate(j)),j.deliveryMeta?.order,j.returnMeta?.order,j.deliveryMeta?.zrh,
-          ...(j.containers||[]).flatMap(c=>[c.number,c.type])])];
-        if (!values.some(v=>String(v??'').toLocaleLowerCase().includes(term))) continue;
-        button(results,key+' · '+related.length+' Vorgänge',()=>openOrder(key));
+      for(const {key,count,terms} of searchEntries) {
+        if(term&&!terms.some(v=>v.includes(term)))continue;
+        button(results,key+' · '+count+' Vorgänge',()=>openOrder(key));
       }
       if(!results.childElementCount)note(results,term?'Keine passenden Aufträge.':'Keine lokalen KT-Aufträge.');
     }
@@ -195,23 +206,26 @@ export function mountTrack(root, context) {
       confirmFields.disabled=!stopped.checked;
     });
     for(const [name,text,value] of [
-      ['kt','KT-Nummer',preset],['reference',mode==='return'?'Return Number':'Order Number',''],
+      ['kt','KT-Nummer',preset],...(mode==='delivery'?[['reference','Order Number','']]:[]),
       ['order','Order',''],['type','Containertyp',''],['additionalWork','Zusatzarbeiten',''],['quick','Quick','']
     ]) inputs[name]=field(confirmFields,text,value,{required:'required'});
     inputs.operationDate=field(confirmFields,mode==='return'?'Retourendatum':'Lieferdatum',operationDateAt(Date.now()),{type:'date',required:'required'});
     const count=field(confirmFields,'Anzahl Container','1',{type:'number',required:'required',min:'1',max:'50',step:'1'});
     const submit=element('button','btn primary','Vorgang anlegen');submit.type='submit';confirmFields.append(submit);
-    form.addEventListener('submit',e=>{e.preventDefault();void run(async()=>{
+    form.addEventListener('submit',e=>{e.preventDefault();return run(async()=>{
       await approve('write');
       const input=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value.trim()]));
       input.kt=normalizeKT(input.kt);
+      // Keep the existing server schema and use Order as the internal return reference.
+      if(mode==='return')input.reference=input.order;
       const key=datedJobKey(input.kt,mode,input.operationDate,input.reference);
       const jobId=await datedJobId(key);
       const openDuplicate=async existing=>{
         await openJob(existing.jobId);
         notice.textContent='Diesen Vorgang gibt es bereits. Vorhandenen Vorgang geöffnet.';
       };
-      const existing=await store.getJob(jobId)||matchingDatedJob(await store.listJobs(),key);
+      const existing=await store.getJob(jobId)||matchingDatedJob((await store.listJobs(input.kt)).map(j=>
+        mode==='return'&&j.mode==='return'&&!isReadOnlyImportedJob(j)&&j.returnMeta?.order ? {...j,reference:j.returnMeta.order} : j),key);
       if(existing)return openDuplicate(existing);
       const newJob=startJob({...input,mode,count:count.valueAsNumber,loggerStoppedAt},jobId,Date.now());
       try{
@@ -225,7 +239,7 @@ export function mountTrack(root, context) {
   }
   async function openJob(id, selectedIndex) {
     await approve('read');
-    const loaded=await store.getJob(id);await reloadTimers();
+    const [loaded]=await Promise.all([store.getJob(id),reloadTimers()]);
     if(!loaded)throw Error('Vorgang nicht verfügbar.');
     job=loaded; kt=job.kt;
     index=Math.max(0,Math.min(selectedIndex ?? job.currentIndex ?? 0,job.containers.length-1));
@@ -272,6 +286,7 @@ export function mountTrack(root, context) {
         else {
           note(body,'Lagerartikel: '+target.article+' · '+target.name);
           button(body,'Retoure einbuchen',async()=>{
+            notice.textContent='Retoure wird synchronisiert und eingebucht …';
             await approve('write','photos');
             const result=await context.bookReturn(job,index);
             await openJob(job.jobId,index);
@@ -295,7 +310,7 @@ export function mountTrack(root, context) {
               // Take a snapshot of the entered values before requesting permissions/network.
               const values=saveLabel.values();
               await approve('photos','write');
-              const saved=await saveLabel.save(undefined,values);
+              const saved=await saveLabel.save(undefined,values,{reopen:false});
               await capture(saved,index,step);
             },{disabled:!saveFirst&&!captureAllowed(container,steps,i)});
             if(saveFirst)note(row,'Das Etikett wird vor dem Öffnen der Kamera gespeichert.');
@@ -354,7 +369,7 @@ export function mountTrack(root, context) {
       });
     }
     const values=()=>({typed:type.value.trim(),number:cleanLabelNumber(serial.value)});
-    const save=async(selected,entered=values())=>{
+    const save=async(selected,entered=values(),options)=>{
       const {typed,number}=entered;
       if(!typed){type.focus?.();throw Error('Bitte zuerst den Containertyp eingeben.');}
       if(!number){serial.focus?.();throw Error('Bitte zuerst die Seriennummer vom Etikett eingeben.');}
@@ -371,7 +386,7 @@ export function mountTrack(root, context) {
       const target=job.mode==='return' && context.bookReturn ?
         returnTarget(context.getCartons(),typed,match?.id) : null;
       Object.assign(changed.containers[index],{type:typed,number,cartonId:match?.id || target?.id || null});
-      return saveAndOpen(changed);
+      return saveAndOpen(changed,options);
     };
     const ocrSuggestions=element('div','actions');row.append(ocrSuggestions);
     button(row,'Etikett scannen',async()=>{await approve('write');ocrSuggestions.replaceChildren();const value=await context.scanSerial();valid();if(value)serial.value=value;});
@@ -403,10 +418,10 @@ export function mountTrack(root, context) {
     return {save,values};
   }
 
-  async function saveAndOpen(record){
+  async function saveAndOpen(record,{reopen=true}={}){
     record.updatedAt=Date.now();record.currentIndex=index;
     const saved=await store.saveJob(record.kt,record,{expectedRevision:record.revision});
-    await openJob(saved.jobId,index);
+    if(reopen)await openJob(saved.jobId,index);
     return saved;
   }
   async function capture(record,position,step) {
@@ -415,8 +430,11 @@ export function mountTrack(root, context) {
     const stepIndex=steps.findIndex(s=>s.id===step.id);
     if(!captureAllowed(c,steps,stepIndex))throw Error('Foto-Reihenfolge beachten.');
     const filename=c.number+'_'+step.code+'.jpg';
-    const photo=await media.capturePhoto({uid:context.user.uid,jobId:record.jobId,container:c.number,stepId:step.id,filename});
-    if(!photo)return;
+    let photo;
+    try{photo=await media.capturePhoto({uid:context.user.uid,jobId:record.jobId,container:c.number,stepId:step.id,filename});}
+    catch(error){if(record!==job&&live)await openJob(record.jobId,position);throw error;}
+    if(!photo){if(record!==job)await openJob(record.jobId,position);return;}
+    notice.textContent='Foto wird gespeichert …';
     await approve('photos','write');
     c.photos={...c.photos,[step.id]:photo};
     c.completedAt=containerComplete(c,steps)?Date.now():null;

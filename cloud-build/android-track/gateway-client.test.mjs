@@ -63,3 +63,28 @@ test('pilot submits a device signature over the account and exact message only t
   assert.deepEqual(JSON.parse(globalThis.gatewayTest.payload),['zerostock.track.pilot.v1',pilotProjectId,'a','pilot-id-token',data.message]);
   assert.deepEqual(JSON.parse(data.integrityToken),['fixture-device','fixture-signature']);
 });
+
+test('a return approval sequence reuses one fresh device check, but a server denial invalidates it',async t=>{
+  const originalFetch=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=originalFetch;delete globalThis.gatewayTest;});
+  globalThis.gatewayTest={cache:new Map(),elapsed:100};
+  let calls=0, allow=true, uid='a';
+  const pilotProjectId='zerostock-v6-pilot-t1x';
+  const client=createGatewayClient({getUser:()=>({uid,getIdToken:async()=> 'fixture-token'}),
+    endpoint:'https://'+pilotProjectId+'.pilot-account.workers.dev/track',pilotProjectId});
+  globalThis.fetch=async()=>{
+    calls++;
+    return allow?{ok:true,json:async()=>({uid,permissions:{read:true,write:true,photos:true,export:false,import:false},
+      issuedAt:Date.now(),expiresAt:Date.now()+3600000})}:{ok:false,status:403};
+  };
+  await Promise.all([client.authorize({allowOffline:true}),client.approve('write',{allowOffline:true})]);
+  for(const name of ['read','write','photos','write','photos','read','photos','write','read'])await client.approve(name,{allowOffline:true});
+  assert.equal(calls,1);
+  allow=false;
+  await assert.rejects(client.request('list'),{status:403});
+  await assert.rejects(client.approve('write',{allowOffline:true}),{status:403});
+  assert.equal(calls,3);
+  allow=true;uid='b';
+  await client.approve('read');
+  assert.equal(calls,4);
+});

@@ -27,6 +27,9 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotPr
   if (pilot && url && !pilotWorkerEndpoint(endpoint,pilotProjectId)) url=undefined;
   const clockPlugin=pilot?pilotDevice:integrity;
   const blocked = new Set();
+  // One short, in-memory window for local UI actions. Server requests still authorize individually.
+  const localApprovalMs=30_000;
+  let recent,flight,epoch=0;
   const cacheKey = uid => 'zs.track.lease.' + encodeURIComponent(url) + '.' + (pilot?pilotProjectId:project) + '.' + encodeURIComponent(uid);
 
   function user() {
@@ -36,6 +39,7 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotPr
   }
   const same = uid => { if (getUser()?.uid !== uid) throw denied('Sitzung beendet.'); };
   async function clear(uid) {
+    epoch++;recent=undefined;flight=undefined;
     blocked.add(uid);
     try { await SecureStorage.remove(cacheKey(uid)); } catch { /* Block memory fallback in this session. */ }
   }
@@ -83,7 +87,15 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotPr
     return body;
   }
   async function authorize({allowOffline=false} = {}) {
-    const uid = user().uid, key = cacheKey(uid);
+    const uid=user().uid;
+    if(flight?.uid===uid && flight.allowOffline===allowOffline)return flight.promise;
+    const pending={uid,allowOffline};
+    pending.promise=refreshGrant({allowOffline}).finally(()=>{if(flight===pending)flight=undefined;});
+    flight=pending;
+    return pending.promise;
+  }
+  async function refreshGrant({allowOffline}) {
+    const uid = user().uid, key = cacheKey(uid), currentEpoch=epoch, started=performance.now();
     try {
       const grant = await request('authorize');
       if (grant.uid !== uid || !Number.isSafeInteger(grant.expiresAt) || !Number.isSafeInteger(grant.issuedAt) ||
@@ -92,13 +104,17 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotPr
         await clear(uid); throw denied();
       }
       const ttl = Math.min(grant.expiresAt-grant.issuedAt, eightHours);
+      if(epoch!==currentEpoch)throw denied();
       blocked.delete(uid);
       try {
         const clock = await clockPlugin.clock();
         await SecureStorage.set(key,{grant,boot:clock.boot,elapsed:clock.elapsed,ttl});
       } catch { /* Current online request can still proceed. */ }
       same(uid);
-      return {...grant,expiresAt:Date.now()+ttl};
+      if(epoch!==currentEpoch)throw denied();
+      const current={...grant,expiresAt:Date.now()+ttl};
+      recent={uid,until:started+localApprovalMs,grant:current};
+      return current;
     } catch (error) {
       if (!allowOffline || ![502,503,504].includes(error.status) || blocked.has(uid)) throw error;
       const cached = await SecureStorage.get(key);
@@ -111,7 +127,11 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotPr
     }
   }
   async function approve(name, options) {
-    const grant = await authorize(options);
+    const uid=user().uid;
+    const grant = pilot&&(options?.allowOffline||navigator.onLine!==false)&&
+      flight?.uid!==uid&&!blocked.has(uid)&&recent?.uid===uid&&
+      performance.now()<recent.until&&Date.now()<recent.grant.expiresAt ? recent.grant : await authorize(options);
+    same(uid);
     if (!names.includes(name) || grant.permissions[name] !== true) throw denied();
     return grant;
   }
