@@ -14,10 +14,10 @@ class Element {
 }
 const documentBefore=globalThis.document, intervalBefore=globalThis.setInterval, clearBefore=globalThis.clearInterval, dateBefore=Date.now;
 afterEach(()=>{globalThis.document=documentBefore;globalThis.setInterval=intervalBefore;globalThis.clearInterval=clearBefore;Date.now=dateBefore;});
-function setup({ocr='CT\n00235\nLabel 0003',dueAt=10100,photoFixture=false,cancelCamera=false,legacyOrder}={}){
+function setup({ocr='CT\n00235\nLabel 0003',dueAt=10100,photoFixture=false,cancelCamera=false,legacyOrder,stockArticles,delivery=false}={}){
   const root=new Element();let now=10000,tick,saved=[],cancelled=[],captures=[];
   let timer={id:'timer',kt:'KT0007',reference:'A001',createdAt:1,dueAt,confirmedAt:null};
-  let job={jobId:'id',kt:'KT0007',reference:'R001',mode:'return',returnMeta:legacyOrder?{order:legacyOrder}:{},containers:[{number:'',type:'400',photos:{}}],revision:1};
+  let job={jobId:'id',kt:'KT0007',reference:'R001',mode:delivery?'delivery':'return',returnMeta:legacyOrder?{order:legacyOrder}:{},containers:[{number:'',type:'400',photos:{}}],revision:1};
   if(photoFixture)Object.assign(job,{jobId:'e43e1ee4-b346-47e2-9118-25a5a33bf426',createdAt:1764824400000,operationDate:'2026-12-04'});
   globalThis.document={createElement:tag=>new Element(tag),addEventListener(){},removeEventListener(){},visibilityState:'visible'};
   globalThis.setInterval=fn=>{tick=fn;return 1;};globalThis.clearInterval=()=>{};
@@ -30,7 +30,7 @@ function setup({ocr='CT\n00235\nLabel 0003',dueAt=10100,photoFixture=false,cance
     saveJob:async(_kt,updated)=>{job={...updated,revision:job.revision+1};saved.push(structuredClone(job));return job;}
   };
   const unmount=mountTrack(root,{store,media:{recognizePlate:async()=>ocr,cancelLogger:async t=>cancelled.push(t.id),capturePhoto:async info=>{captures.push({info,number:job.containers[0].number});return cancelCamera?null:{contentHash:'test',capturedAt:11100};}},
-    user:{uid:'u'},can:()=>true,approve:async()=>true,getCartons:()=>photoFixture?[{id:'type400',article:'400',name:'Test',kind:'container'}]:[],getMovements:()=>[],
+    user:{uid:'u'},can:()=>true,approve:async()=>true,getCartons:()=>stockArticles??(photoFixture?[{id:'type400',article:'400',name:'Test',kind:'container'}]:[]),getMovements:()=>[],
     ...(photoFixture?{bookReturn:async()=>({pending:false})}:{})});
   const named=text=>root.query(e=>e.textContent===text);
   const press=async text=>{
@@ -99,7 +99,7 @@ test('a five-digit label can be saved and photographed directly in the Android r
   }finally{view.unmount();}
 });
 
-async function fillReturn(view,order='ZRH00568'){
+async function fillReturn(view,order='ZRH00568',{pickType}={}){
   await view.press('Retoure erfassen');
   assert.equal(view.named('Return Number'),undefined);
   const field=label=>{
@@ -110,6 +110,11 @@ async function fillReturn(view,order='ZRH00568'){
   stopped.checked=true;stopped.listeners.change();
   for(const [label,value] of [['KT-Nummer','KT0007'],['Order',order],['Containertyp','400'],
     ['Zusatzarbeiten','Keine'],['Quick','Nein'],['Retourendatum','2026-12-04']])field(label).value=value;
+  if(pickType){
+    field('Containertyp').value='';
+    const picker=view.root.query(e=>e.attrs['aria-label']==='Containertyp aus ZeroStock');
+    picker.value=pickType;picker.listeners.change();
+  }
   field('Anzahl Container').valueAsNumber=1;
   await view.root.query(e=>e.tagName==='form').listeners.submit({preventDefault(){}});
 }
@@ -150,5 +155,47 @@ test('camera cancellation keeps the locally saved serial and reopens without a p
     assert.equal(view.saved[0].containers[0].number,'00234');
     assert.equal(view.named('Retoure einbuchen'),undefined);
     assert.equal(view.named('Foto aufnehmen').disabled,false);
+  }finally{view.unmount();}
+});
+
+
+test('delivery can select type 400 and its available serial directly, without booking stock',async()=>{
+  const articles=[
+    {id:'400',article:'400',name:'Pilot Container 400',kind:'container',containerUnits:{
+      available:{number:'0401',status:'in',reference:'KT00235'},
+      other:{number:'0402',status:'out',reference:'KT9999'},
+      assigned:{number:'0403',status:'out',reference:'KT0007'},
+      lost:{number:'0404',status:'shrink'}}},
+    {id:'500',article:'500',name:'Pilot Container 500',kind:'container',
+      containerUnits:{other:{number:'0501',status:'in'}}},
+    {id:'not-container',article:'900',name:'Normaler Lagerartikel',kind:'stock'},
+    {id:'inactive',article:'800',name:'Inaktiv',kind:'container',active:false}
+  ];
+  const view=setup({stockArticles:articles,delivery:true});try{
+    await new Promise(setImmediate);
+    await view.press('KT0007 · 1 Vorgänge');
+    await view.press('Lieferung · R001 · 1 Container');
+    const select=name=>view.root.query(e=>e.attrs['aria-label']===name);
+    const type=select('Containertyp aus ZeroStock'),serial=select('Seriennummer aus ZeroStock');
+    assert.deepEqual(type.children.map(x=>x.value),['','400','500']);
+    assert.deepEqual(serial.children.map(x=>x.value),['','0401','0403']);
+    type.value='500';type.listeners.change();
+    assert.deepEqual(serial.children.map(x=>x.value),['','0501']);
+    type.value='400';type.listeners.change();
+    serial.value='0401';serial.listeners.change();
+    await view.press('Etikett übernehmen');
+    assert.equal(view.saved[0].containers[0].number,'0401');
+    assert.equal(view.saved[0].containers[0].type,'400');
+    assert.equal(view.saved[0].containers[0].cartonId,'400');
+    assert.equal(articles[0].containerUnits.available.status,'in');
+  }finally{view.unmount();}
+});
+
+test('the return creation form writes the selected ZeroStock article without needing the name typed',async()=>{
+  const view=setup({stockArticles:[{id:'pilot-400',article:'400',name:'Pilot Container 400',kind:'container'}]});try{
+    await new Promise(setImmediate);
+    await fillReturn(view,'new-order',{pickType:'pilot-400'});
+    assert.equal(view.saved[0].containers[0].type,'400');
+    assert.equal(view.saved[0].containers[0].cartonId,'pilot-400');
   }finally{view.unmount();}
 });

@@ -2,7 +2,7 @@ import {isImportedJob,isReadOnlyImportedJob} from './migration.mjs';
 import {datedJobKey,datedJobId,matchingDatedJob,operationDateAt,jobDate,formatOperationDate} from './job-date.mjs';
 import {startJob, stepsForMode, containerComplete, captureAllowed, galleryEntries, mayExport} from './workflow.mjs';
 import {canBookReturn, returnMovementId, returnTarget, matchesReturnMovement} from './return-stock.mjs';
-import {normalizeKT, warehouseLinks, suggestWarehouseContainers} from './model.mjs';
+import {normalizeKT, warehouseLinks, warehouseContainerArticles, warehouseContainerSerials} from './model.mjs';
 import {plateCandidates} from './workbook.mjs';
 import {loggerView,loggerSummary,loggerDuration} from './logger-view.mjs';
 
@@ -24,6 +24,45 @@ function field(parent, title, value='', opts={}) {
   for(const [k,v] of Object.entries(opts)) if(k!=='type') input.setAttribute(k,v);
   label.append(element('span','',title),input); parent.append(label);
   return input;
+}
+function selectField(parent,title){
+  const label=element('label'),select=element('select');
+  select.setAttribute('aria-label',title);
+  label.append(element('span','',title),select);parent.append(label);return select;
+}
+function fillOptions(select,placeholder,items,value){
+  const initial=element('option','',placeholder);initial.value='';
+  select.replaceChildren(initial);
+  for(const [key,label] of items){
+    const option=element('option','',label);option.value=key;select.append(option);
+  }
+  select.value=items.some(([key])=>key===value)?value:'';
+  select.disabled=!items.length;
+}
+const articleCode=c=>String(c?.article||c?.name||'');
+const articleText=c=>[articleCode(c),c.name&&c.name!==articleCode(c)?c.name:null].filter(Boolean).join(' · ');
+function articlePicker(parent,typeInput,getCartons,{initialId='',onChange=()=>{}}={}){
+  const select=selectField(parent,'Containertyp aus ZeroStock');
+  let id=initialId;
+  const selected=()=>{
+    const current=warehouseContainerArticles(getCartons()), value=typeInput.value.trim();
+    const matches=current.filter(c=>articleCode(c)===value||c.name===value);
+    return matches.find(c=>c.id===id)||(matches.length===1?matches[0]:null);
+  };
+  function refresh(){
+    const c=selected();
+    const items=warehouseContainerArticles(getCartons()).map(c=>[c.id,articleText(c)]);
+    fillOptions(select,items.length?'Containertyp wählen':'Keine Containerartikel geladen',items,c?.id);
+    onChange(c);
+  }
+  select.addEventListener('focus',refresh);
+  select.addEventListener('change',()=>{
+    const c=warehouseContainerArticles(getCartons()).find(c=>c.id===select.value);
+    id=c?.id||'';if(c)typeInput.value=articleCode(c);refresh();
+  });
+  typeInput.addEventListener('input',()=>{id='';refresh();});
+  refresh();
+  return selected;
 }
 function note(parent,text) {parent.append(element('p','note',text));}
 function date(value) {return value?new Date(value).toLocaleString('de-CH'):'–';}
@@ -205,10 +244,17 @@ export function mountTrack(root, context) {
       loggerStoppedAt=stopped.checked?Date.now():null;
       confirmFields.disabled=!stopped.checked;
     });
+    let setupArticle;
     for(const [name,text,value] of [
       ['kt','KT-Nummer',preset],...(mode==='delivery'?[['reference','Order Number','']]:[]),
       ['order','Order',''],['type','Containertyp',''],['additionalWork','Zusatzarbeiten',''],['quick','Quick','']
-    ]) inputs[name]=field(confirmFields,text,value,{required:'required'});
+    ]) {
+      inputs[name]=field(confirmFields,text,value,{required:'required'});
+      if(name==='type'){
+        inputs[name].setAttribute('placeholder','Aus ZeroStock wählen oder eingeben');
+        setupArticle=articlePicker(confirmFields,inputs.type,context.getCartons);
+      }
+    }
     inputs.operationDate=field(confirmFields,mode==='return'?'Retourendatum':'Lieferdatum',operationDateAt(Date.now()),{type:'date',required:'required'});
     const count=field(confirmFields,'Anzahl Container','1',{type:'number',required:'required',min:'1',max:'50',step:'1'});
     const submit=element('button','btn primary','Vorgang anlegen');submit.type='submit';confirmFields.append(submit);
@@ -228,6 +274,8 @@ export function mountTrack(root, context) {
         mode==='return'&&j.mode==='return'&&!isReadOnlyImportedJob(j)&&j.returnMeta?.order ? {...j,reference:j.returnMeta.order} : j),key);
       if(existing)return openDuplicate(existing);
       const newJob=startJob({...input,mode,count:count.valueAsNumber,loggerStoppedAt},jobId,Date.now());
+      const article=setupArticle();
+      if(article)for(const c of newJob.containers)c.cartonId=article.id;
       try{
         const saved=await store.saveJob(input.kt,newJob,{expectedRevision:0});await openJob(saved.jobId);
       }catch(e){
@@ -345,33 +393,32 @@ export function mountTrack(root, context) {
 
   function editLabel(body,container){
     const type=field(body,'Containertyp',container.type||'');
-    const serial=field(body,'Seriennummer vom Etikett',container.number||'',{autocomplete:'off',maxlength:120});
-    const row=actions(body);
-    const suggestions=suggestWarehouseContainers(job.kt,{cartons:context.getCartons(),movements:context.getMovements()});
-    if(suggestions.length){
-      const select=element('select');
-      select.setAttribute('aria-label','Container aus ZeroStock wählen');
-      const initial=element('option','','Container aus ZeroStock wählen');
-      initial.value='';select.append(initial);
-      for(const [i,unit] of suggestions.entries()){
-        const option=element('option','',[unit.number,unit.type,unit.article].filter(Boolean).join(' · '));
-        option.value=String(i);select.append(option);
-      }
-      row.append(select);
-      button(row,'Aus ZeroStock übernehmen',async()=>{
-        await approve('write');
-        const unit=select.value===''?null:suggestions[Number(select.value)];
-        if(!unit) throw Error('Zuerst einen Container aus ZeroStock wählen.');
-        const current=suggestWarehouseContainers(job.kt,{cartons:context.getCartons(),movements:context.getMovements()});
-        if(!current.some(c=>c.cartonId===unit.cartonId && c.number===unit.number && c.type===unit.type)) {
-          throw Error('Die Zuordnung in ZeroStock hat sich geändert. Bitte Auftrag erneut öffnen.');
-        }
-        type.value=unit.type;serial.value=unit.number;
-        await save(unit);
-      });
+    let serial,serialSelect,picked;
+    const used=(number,article)=>job.containers.some((c,i)=>i!==index&&c.number===number&&
+      (c.cartonId?c.cartonId===article?.id:c.type===articleCode(article)||c.type===article?.name));
+    function refreshSerials(article){
+      if(!serialSelect)return;
+      if(picked&&article?.id!==picked.cartonId){if(serial.value===picked.number)serial.value='';picked=null;}
+      const options=warehouseContainerSerials(article,job.kt,job.mode)
+        .filter(unit=>!used(unit.number,article)).map(unit=>[unit.number,unit.number+(unit.status==='out'?' · diesem Auftrag zugeordnet':' · im Bestand')]);
+      fillOptions(serialSelect,!article?'Zuerst Containertyp wählen':options.length?'Seriennummer wählen':'Keine passenden Seriennummern',options,serial.value);
     }
-    const values=()=>({typed:type.value.trim(),number:cleanLabelNumber(serial.value)});
-    const save=async(selected,entered=values(),options)=>{
+    const selectedArticle=articlePicker(body,type,context.getCartons,{initialId:container.cartonId,onChange:refreshSerials});
+    serial=field(body,'Seriennummer vom Etikett',container.number||'',{autocomplete:'off',maxlength:120});
+    serialSelect=selectField(body,'Seriennummer aus ZeroStock');
+    serial.addEventListener('input',()=>{picked=null;refreshSerials(selectedArticle());});
+    serialSelect.addEventListener('focus',()=>refreshSerials(selectedArticle()));
+    serialSelect.addEventListener('change',()=>{
+      const selected=serialSelect.value,article=selectedArticle();
+      if(!selected||!warehouseContainerSerials(article,job.kt,job.mode).some(unit=>unit.number===selected&&!used(selected,article))){
+        refreshSerials(selectedArticle());return;
+      }
+      serial.value=selected;picked={cartonId:article.id,number:selected};
+    });
+    refreshSerials(selectedArticle());
+    const row=actions(body);
+    const values=()=>({typed:type.value.trim(),number:cleanLabelNumber(serial.value),picked});
+    const save=async(_selected,entered=values(),options)=>{
       const {typed,number}=entered;
       if(!typed){type.focus?.();throw Error('Bitte zuerst den Containertyp eingeben.');}
       if(!number){serial.focus?.();throw Error('Bitte zuerst die Seriennummer vom Etikett eingeben.');}
@@ -380,18 +427,26 @@ export function mountTrack(root, context) {
       }
       await approve('write');
       const matches=context.getCartons().filter(c=>Object.values(c.containerUnits||{}).some(unit=>unit.number===number));
-      const match=matches.find(c=>[c.name,c.article].includes(typed) && (!selected || c.id===selected.cartonId));
+      const article=selectedArticle();
+      if(entered.picked?.number===number &&
+         (entered.picked.cartonId!==article?.id ||
+          !warehouseContainerSerials(article,job.kt,job.mode).some(unit=>unit.number===number))){
+        refreshSerials(article);
+        throw Error('Die Seriennummer ist in ZeroStock nicht mehr verfügbar. Bitte erneut auswählen.');
+      }
+      const candidates=matches.filter(c=>[c.name,articleCode(c)].includes(typed)&&(!article||c.id===article.id));
+      const match=candidates.length===1?candidates[0]:null;
       if(!(job.mode==='return' && context.bookReturn) && !/^\d{4}$/.test(number) && !match)throw Error('Vierstellige Nummer oder registrierte Seriennummer mit passendem Containertyp verwenden.');
       if(matches.length && !match)throw Error('Containertyp aus dem Seriennummernregister übernehmen: '+matches.map(c=>c.name||c.article).join(', '));
       if(job.containers.some((c,i)=>i!==index && c.number===number && (!match || (c.cartonId ? c.cartonId===match.id : c.type===typed))))throw Error('Container ist im Vorgang bereits erfasst.');
       const changed=structuredClone(job);
       const target=job.mode==='return' && context.bookReturn ?
-        returnTarget(context.getCartons(),typed,match?.id) : null;
-      Object.assign(changed.containers[index],{type:typed,number,cartonId:match?.id || target?.id || null});
+        returnTarget(context.getCartons(),typed,match?.id||article?.id) : null;
+      Object.assign(changed.containers[index],{type:typed,number,cartonId:match?.id || target?.id || article?.id || null});
       return saveAndOpen(changed,options);
     };
     const ocrSuggestions=element('div','actions');row.append(ocrSuggestions);
-    button(row,'Etikett scannen',async()=>{await approve('write');ocrSuggestions.replaceChildren();const value=await context.scanSerial();valid();if(value)serial.value=value;});
+    button(row,'Etikett scannen',async()=>{await approve('write');ocrSuggestions.replaceChildren();const value=await context.scanSerial();valid();if(value){picked=null;serial.value=value;refreshSerials(selectedArticle());}});
     button(row,'Schild per OCR lesen',async()=>{
       await approve('photos','write');ocrSuggestions.replaceChildren();
       const text=await media.recognizePlate();valid();
@@ -401,7 +456,7 @@ export function mountTrack(root, context) {
         notice.textContent='Kein eindeutiges Etikett erkannt. Kamera näher ans Schild halten oder Seriennummer manuell eingeben.';return;
       }
       if(candidates.length===1){
-        serial.value=candidates[0];
+        picked=null;serial.value=candidates[0];refreshSerials(selectedArticle());
         notice.textContent='Etikett erkannt. Seriennummer vor dem Übernehmen prüfen.';return;
       }
       notice.textContent='Mehrere Nummern erkannt. Bitte passende Seriennummer auswählen oder eingeben.';
@@ -413,7 +468,7 @@ export function mountTrack(root, context) {
       button(ocrSuggestions,'Erkannte Nummer einsetzen',async()=>{
         await approve('write');
         if(!candidates.includes(selection.value))throw Error('Zuerst eine erkannte Nummer auswählen.');
-        serial.value=selection.value;ocrSuggestions.replaceChildren();
+        picked=null;serial.value=selection.value;refreshSerials(selectedArticle());ocrSuggestions.replaceChildren();
       });
     },{permit:'photos'});
     button(row,'Etikett übernehmen',()=>save());

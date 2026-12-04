@@ -103,3 +103,17 @@ export function portableRecord(value) {
   }
   return result;
 }
+
+// Prefer article codes in the field (e.g. 400), while names disambiguate the list.
+export function warehouseContainerArticles(cartons=[]){
+  return cartons.filter(c=>c?.kind==='container'&&c.active!==false&&c.id&&(c.article||c.name))
+    .slice().sort((a,b)=>String(a.article||a.name).localeCompare(String(b.article||b.name),'de-CH',{numeric:true}));
+}
+
+export function warehouseContainerSerials(carton,kt,mode){
+  if(!carton)return [];
+  return Object.values(carton.containerUnits||{}).filter(unit=>typeof unit?.number==='string'&&unit.number&&(
+    unit.status==='in'||(unit.status==='out'&&matchesKT(unit.reference,kt))||
+    (mode==='return'&&unit.status==='out'&&!unit.reference)
+  )).slice().sort((a,b)=>a.number.localeCompare(b.number,'de-CH',{numeric:true}));
+}
