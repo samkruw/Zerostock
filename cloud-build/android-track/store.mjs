@@ -1,3 +1,4 @@
+import {sharedTrackJob,sameSharedTrackJob,withLocalTrackDetails} from './sync-shape.mjs';
 import {jobKt, normalizeKT, stableJSON, warehouseLinks, portableRecord} from './model.mjs';
 export {normalizeKT, warehouseLinks};
 
@@ -74,7 +75,7 @@ function keepMatchingLocalPhotoPaths(body,old,uid){
   })};
 }
 
-export function createTrackStore({uid, can, isCurrent, gateway, database}) {
+export function createTrackStore({uid, can, isCurrent, gateway, database, localDetails=false}) {
   checkId(uid);
   let syncing;
   function check(permission) {
@@ -108,16 +109,20 @@ export function createTrackStore({uid, can, isCurrent, gateway, database}) {
     kt ? [uid,kind,normalizeKT(kt)] : [uid,kind])).map(decode);
   async function put(sql,kind,value,expectedRevision,permission='write') {
     const kt = normalizeKT(value.kt), id = checkId(value[idColumn[kind]]);
-    const body = payload({...value,kt}), old = await readRecord(sql,kind,id);
+    const record={...value,kt},body=payload(record),old=await readRecord(sql,kind,id);
     if (old && old.kt !== kt) throw Error('Datensatz gehört zu einer anderen KT-Nummer.');
     if (old && stableJSON(portableRecord(JSON.parse(old.body))) === stableJSON(portableRecord(JSON.parse(body)))) return decode(old);
     const base = old?.revision || 0;
     if (base !== expectedRevision) throw Error('Versionskonflikt. Datensatz erneut laden.');
-    const revision = base + 1;
+    const localTimer=localDetails&&kind==='timer';
+    const localOnly=localDetails&&kind==='job'&&old&&sameSharedTrackJob(JSON.parse(old.body),record);
+    const revision = localOnly ? base : base+1;
     await sql.run('INSERT OR REPLACE INTO track_records(uid,kind,id,kt,revision,body) VALUES(?,?,?,?,?,?)',
       [uid,kind,id,kt,revision,body]);
+    if(localOnly)return {...JSON.parse(body),revision};
+    const eventBody=localDetails&&kind==='job'?payload(sharedTrackJob(record)):body;
     await sql.run('INSERT INTO track_events(uid,event_id,kind,record_id,kt,base_revision,created_at,state,body) VALUES(?,?,?,?,?,?,?,?,?)',
-      [uid,(permission==='import'?'import-':'')+crypto.randomUUID(),kind,id,kt,base,Date.now(),'pending',body]);
+      [uid,(permission==='import'?'import-':'')+crypto.randomUUID(),kind,id,kt,base,Date.now(),localTimer?'local':'pending',eventBody]);
     return {...JSON.parse(body),revision};
   }
   async function ensure(sql,kt,permission) {
@@ -133,7 +138,7 @@ export function createTrackStore({uid, can, isCurrent, gateway, database}) {
       return {...row,body,reference:body.reference||'',...(dateCorrection?{dateCorrection}:{})};
     });
   const save = (kind,value,base) => use('write',async sql => {
-    await ensure(sql,value.kt);
+    if(!localDetails||kind!=='timer')await ensure(sql,value.kt);
     return put(sql,kind,value,base ?? value.revision ?? 0);
   },true);
   return {
@@ -199,6 +204,13 @@ export function createTrackStore({uid, can, isCurrent, gateway, database}) {
     const rows=await use('read',sql=>sql.query('SELECT * FROM track_events WHERE uid=? AND state=? ORDER BY seq',[uid,'pending']));
     let synced=0,blocked=0;
     for(const candidate of rows){
+      // Preserve pre-upgrade event bytes for idempotent retries, but never send
+      // device-local logger records which were still queued at upgrade.
+      if(localDetails&&candidate.kind==='timer'){
+        await use('read',sql=>sql.run('UPDATE track_events SET state=? WHERE uid=? AND event_id=? AND state=?',
+          ['local',uid,candidate.event_id,'pending']),true);
+        continue;
+      }
       const row=await use('read',async sql=>(await sql.query('SELECT * FROM track_events WHERE uid=? AND event_id=? AND state=?',[uid,candidate.event_id,'pending']))[0]);
       if(!row)continue;
       const conflicts=await use('read',sql=>sql.query('SELECT seq FROM track_events WHERE uid=? AND kind=? AND record_id=? AND state=? AND seq<?',[uid,row.kind,row.record_id,'conflict',row.seq]));
@@ -227,21 +239,26 @@ export function createTrackStore({uid, can, isCurrent, gateway, database}) {
     return use('read',async sql=>{
       for(const record of remote.records||[]){
         if(!['order','job','timer'].includes(record.kind))throw Error('Ungültige Serverantwort.');
+        if(localDetails&&record.kind==='timer')continue;
         const id=checkId(record.id), kt=normalizeKT(record.kt);
         const pending=await sql.query("SELECT seq FROM track_events WHERE uid=? AND kind=? AND record_id=? AND state IN ('pending','conflict')",[uid,record.kind,id]);
         if(pending.length)continue;
         if(!Number.isSafeInteger(record.revision)||record.revision<1)throw Error('Ungültige Serverversion.');
         const old=await readRecord(sql,record.kind,id);
         if(!old||old.revision<=record.revision){
-          const body=old&&record.kind==='job'?keepMatchingLocalPhotoPaths(record.body,JSON.parse(old.body),uid):record.body;
+          const previous=old?JSON.parse(old.body):null;
+          const body=record.kind==='job'?(localDetails?withLocalTrackDetails(record.body,previous,uid):
+            (previous?keepMatchingLocalPhotoPaths(record.body,previous,uid):record.body)):record.body;
           await sql.run('INSERT OR REPLACE INTO track_records(uid,kind,id,kt,revision,body) VALUES(?,?,?,?,?,?)',[uid,record.kind,id,kt,record.revision,payload(body)]);
         }
       }
       for(const event of remote.events||[]){
+        if(localDetails&&event.kind==='timer')continue;
         const eventId=event.actorUid===uid?checkId(event.eventId):'remote-'+checkId(event.historyId);
         if(!Number.isSafeInteger(event.revision)||event.revision<1||!Number.isSafeInteger(event.at)||event.at<0||!['order','job','timer'].includes(event.kind))throw Error('Ungültiger Verlauf.');
         const kt=normalizeKT(event.kt);
-        const historyBody=event.dateCorrection?{...event.body,_auditDateCorrection:event.dateCorrection}:event.body||{};
+        const visible=localDetails&&event.kind==='job'?sharedTrackJob(event.body||{}):event.body||{};
+        const historyBody=event.dateCorrection?{...visible,_auditDateCorrection:event.dateCorrection}:visible;
         await sql.run('INSERT OR IGNORE INTO track_events(uid,event_id,kind,record_id,kt,base_revision,created_at,state,body) VALUES(?,?,?,?,?,?,?,?,?)',
           [uid,eventId,event.kind,checkId(event.id),kt,event.revision-1,event.at,'synced',payload(historyBody)]);
       }

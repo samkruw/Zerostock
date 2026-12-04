@@ -109,3 +109,72 @@ test('later edits to a conflicting record wait for resolution',async()=>{
   const again=await store.sync();
   assert.equal(attempts,1);assert.equal(again.blocked,1);
 });
+
+test('pilot sends only shared job data, keeps photos and notes across pulls, and does not sync logger records',async()=>{
+  const sent=[],records=new Map();
+  const gateway={
+    sync:async command=>{
+      sent.push(structuredClone(command));
+      const revision=command.baseRevision+1;
+      records.set(command.id,{kind:command.kind,id:command.id,kt:command.kt,revision,body:structuredClone(command.body)});
+      return {revision};
+    },
+    list:async()=>({records:structuredClone([...records.values()])})
+  };
+  const db=adapter();
+  const store=createTrackStore({uid:'one',can:()=>true,isCurrent:()=>true,database:db,gateway,localDetails:true});
+  const hash='a'.repeat(64), photo={path:'container-track/one/photos/'+hash+'.jpg',capturedAt:11,type:'image/jpeg',size:200};
+  const first=await store.saveJob('KT0001',{jobId:'job',reference:'0006',mode:'delivery',
+    operationDate:'2026-12-04',createdAt:1000,updatedAt:1000,deliveryMeta:{order:'0006',additionalWork:'internal',quick:'local'},
+    containers:[{type:'400',number:'0040',photos:{},completedAt:null}]});
+  await store.sync();assert.equal(sent.length,2);
+  const partial=await store.saveJob('KT0001',{...first,updatedAt:2000,containers:[{...first.containers[0],photos:{empty:photo}}]});
+  assert.equal(partial.revision,first.revision);
+  await store.sync();assert.equal(sent.length,2);
+  assert.deepEqual((await store.getJob('job')).containers[0].photos.empty,photo);
+  const completed=await store.saveJob('KT0001',{...partial,containers:[{...partial.containers[0],completedAt:2000}]});
+  const done=await store.completeExport({...completed,deliveryMeta:{...completed.deliveryMeta,loggerReminderId:'timer',loggerDueAt:9999}},
+    {id:'timer',kt:'KT0001',jobId:'job',dueAt:9999});
+  await store.sync();
+  assert.equal(sent.length,3);
+  assert.equal(sent[2].body.containers[0].completedAt,2000);
+  assert.equal(sent[2].body.containers[0].number,'0040');
+  assert.equal(sent[2].body.deliveryMeta.order,'0006');
+  assert.doesNotMatch(JSON.stringify(sent),/photos|capturedAt|logger|additionalWork|internal|local|timer/);
+  assert.equal((await store.getJob('job')).deliveryMeta.loggerReminderId,'timer');
+  assert.equal((await store.getJob('job')).deliveryMeta.additionalWork,'internal');
+  assert.equal((await store.getJob('job')).containers[0].photos.empty.path,photo.path);
+  assert.equal((await store.getTimers()).length,1);
+  assert.equal(done.job.revision,completed.revision);
+  assert.equal(done.timer.id,'timer');
+  const other=createTrackStore({uid:'two',can:()=>true,isCurrent:()=>true,database:db,gateway,localDetails:true});
+  await other.sync();
+  assert.equal((await other.getJob('job')).containers[0].completedAt,2000);
+  assert.equal((await other.getJob('job')).containers[0].photos,undefined);
+  assert.equal((await other.getJob('job')).deliveryMeta.additionalWork,undefined);
+  assert.deepEqual(await other.getTimers(),[]);
+  const incoming=records.get('job');incoming.revision++;incoming.body.containers[0].number='0041';
+  await store.sync();
+  assert.equal((await store.getJob('job')).containers[0].number,'0041');
+  assert.equal((await store.getJob('job')).containers[0].photos,undefined);
+});
+
+test('queued pre-upgrade loggers stay local and legacy server photo metadata does not recreate photos',async()=>{
+  const database=adapter(),sent=[];
+  const same={uid:'one',can:()=>true,isCurrent:()=>true,database,
+    gateway:{
+      sync:async command=>{sent.push(command.kind);return {revision:1};},
+      list:async()=>({records:[
+        {kind:'timer',id:'remote-timer',kt:'KT0002',revision:1,body:{id:'remote-timer',kt:'KT0002'}},
+        {kind:'job',id:'remote-job',kt:'KT0002',revision:1,body:{jobId:'remote-job',kt:'KT0002',mode:'return',
+          containers:[{type:'400',number:'0007',photos:{content:{contentHash:'f'.repeat(64),size:71}}}]}}
+      ]})
+    }};
+  const old=createTrackStore(same);
+  await old.saveTimer({id:'local-timer',kt:'KT0002',dueAt:123});
+  const newStore=createTrackStore({...same,localDetails:true});
+  await newStore.sync();
+  assert.deepEqual(sent,['order']);
+  assert.deepEqual((await newStore.getTimers()).map(t=>t.id),['local-timer']);
+  assert.equal((await newStore.getJob('remote-job')).containers[0].photos,undefined);
+});

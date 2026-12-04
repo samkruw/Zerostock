@@ -159,7 +159,7 @@ export function mountTrack(root, context) {
     for(const record of jobs) for(const c of record.containers) {
       if(c.number)note(body,[c.type,c.number].filter(Boolean).join(' · '));
     }
-    body.append(element('h4','','Fotos'));
+    body.append(element('h4','','Fotos auf diesem Gerät'));
     for(const record of jobs)for(const entry of galleryEntries(record)){
       button(body,[entry.container.number,entry.step].join(' · '),()=>preview(record,entry,()=>openOrder(kt)),{permit:'photos'});
     }
@@ -295,6 +295,8 @@ export function mountTrack(root, context) {
         }
       }
       if(context.can('photos')){
+        if(container.completedAt&&!Object.keys(container.photos||{}).length)
+          note(body,'Der Container ist dokumentiert. Fotos sind nur auf dem Gerät verfügbar, auf dem sie aufgenommen wurden.');
         for(const [i,step] of steps.entries()) {
           const photo=container.photos?.[step.id];
           if(legacy && !photo)continue;

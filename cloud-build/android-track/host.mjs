@@ -227,7 +227,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
         catch (error) { acceptGrant(s,null); display(s); throw error; }
         if (!s.can(permission)) throw new Error('Berechtigung fehlt.');
       };
-      s.store = createTrackStore({uid:s.uid,can:s.can,isCurrent:s.isCurrent,gateway});
+      s.store = createTrackStore({uid:s.uid,can:s.can,isCurrent:s.isCurrent,gateway,localDetails:Boolean(config.pilotProjectId)});
       s.media = createMedia({uid:s.uid,isCurrent:s.isCurrent,approve:s.approve});
       if (user.role === 'admin') s.adminCleanup = attachGrantEditor({gateway,getUser,getProfile:()=>shell.state().user,getUsers:()=>shell.state().users});
       authorize(s);
