@@ -51,7 +51,16 @@ export function createWorkerFirebase(env,{request=fetch,now=Date.now}={}){
      !/^[a-z0-9-]+@/.test(acct.client_email||'')||!acct.client_email.endsWith('@'+projectId+'.iam.gserviceaccount.com'))
     throw Error('A dedicated service account from the pilot project is required.');
   const privateKey=createPrivateKey(acct.private_key);
-  const http=(url,opts={})=>request(url,{...opts,redirect:'error',signal:AbortSignal.timeout(9000)});
+  const http=async (url,opts={})=>{
+    // Workers supports manual redirects rather than redirect:error.
+    // Never forward the service account assertion or access token to a redirect.
+    const response=await request(url,{...opts,redirect:'manual',signal:AbortSignal.timeout(9000)});
+    if(response.status>=300&&response.status<400){
+      void response.body?.cancel().catch(()=>{});
+      fail(503,'Unexpected Firebase redirect');
+    }
+    return response;
+  };
   let token,keySet,keysUntil=0;
   async function accessToken(){
     const t=Math.floor(now()/1000);

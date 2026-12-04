@@ -65,7 +65,7 @@ test('signed tokens and devices authorize, replay and revocations fail closed',a
     private_key:keys.privateKey.export({type:'pkcs8',format:'pem'})
   })};
   const request=async (url,opts)=>{
-    assert.equal(opts.redirect,'error');
+    assert.equal(opts.redirect,'manual');
     if(url.startsWith('https://www.googleapis.com/service_accounts/v1/jwk/')){
       return Response.json({keys:[{...keys.publicKey.export({format:'jwk'}),kid:'test-key'}]});
     }
@@ -118,4 +118,20 @@ test('signed tokens and devices authorize, replay and revocations fail closed',a
   assert.equal((await send('e')).status,401);
   assert.equal(writes,1);
   assert.throws(()=>createWorkerFirebase({...env,TRACK_FIREBASE_SERVICE_ACCOUNT_JSON:JSON.stringify({type:'service_account',project_id:'production'})}));
+});
+
+test('upstream redirects fail closed without forwarding any credentials',async()=>{
+  const key=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey;
+  const env={TRACK_PROJECT_ID:project,TRACK_DATABASE_URL:'https://'+project+'-default-rtdb.europe-west1.firebasedatabase.app',TRACK_FIREBASE_SERVICE_ACCOUNT_JSON:JSON.stringify({
+    type:'service_account',project_id:project,client_email:'probe@'+project+'.iam.gserviceaccount.com',private_key:key.export({type:'pkcs8',format:'pem'})
+  })};
+  let requests=0;
+  const fb=createWorkerFirebase(env,{request:async (url,opts)=>{
+    requests++;
+    assert.equal(opts.redirect,'manual');
+    assert.equal(new URL(url).hostname,'oauth2.googleapis.com');
+    return new Response(null,{status:302,headers:{Location:'https://example.invalid/'}});
+  }});
+  await assert.rejects(()=>fb.readProfile('pilot-probe'), {status:503,message:'Unexpected Firebase redirect'});
+  assert.equal(requests,1);
 });
