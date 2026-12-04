@@ -52,7 +52,7 @@ Produktionsregeln, Signierschlüssel oder API-Dienstkonten in der Testumgebung.
    auf `containerTrack` bleibt für Clients gesperrt.
 3. Die öffentliche Firebase-Webkonfiguration inkl. `databaseURL` separat als
    JSON speichern. Sie ist **kein** Dienstkontoschlüssel. Quelle wiederherstellen:
-   `node cloud-build/restore-source.mjs /absolute/new/pilot-src 6.0.0-beta.1`.
+   `node cloud-build/restore-source.mjs /absolute/new/pilot-src 6.0.0-beta.2`.
    Im wiederhergestellten Verzeichnis Node-Abhängigkeiten installieren und
    `npm run web:build` ausführen.
 4. Pilot für das eigene Projekt stagen:
@@ -88,8 +88,8 @@ verlorenen/geteilten Testgerät geprüft werden.
 
 - Zwei echte Android-Geräte, zwei Testkonten, mindestens eine testweise Sperre,
   nach Kontowechsel keine fremde Galerie, vollständige Synchronisierung durch
-  KT-Übergabe in beide Richtungen. ZeroStock-Journal und Lagerbestand dürfen
-  dabei unverändert bleiben.
+  KT-Übergabe in beide Richtungen. Eine bestätigte Retourenbuchung muss genau einen Eingang erzeugen; blosses
+  Erfassen oder Synchronisieren darf den Bestand nicht verändern.
 - Kamera, Share, Neustart, offline Rückkehr, kalter Worker-Start sowie
   unbeabsichtigte Auth-/Datenzugriffe abnehmen. Keine Produktivbereitstellung,
   bevor Geräteprüfung und Hosting-Schutz separat freigegeben wurden.
@@ -119,3 +119,14 @@ abgeschlossenen Lauf unter **Artifacts**.
   das produktive ZeroStock-Zertifikat. Immer denselben separaten Pilot-Schlüssel
   für spätere Pilot-Updates behalten. Nach Konfiguration kann ein erneuter
   Lauf oder ein passender Push auf den Pilotzweig den Online-Build erzeugen.
+
+### Retouren ins Lager einbuchen
+
+Bei einer Retoure sind auch neue Etiketten wie `00235` zulässig. Das Etikett
+zuerst übernehmen, den Container fotografieren und dann **Retoure einbuchen**.
+Das erhöht den Bestand um genau ein Stück, registriert ein neues Etikett bzw.
+holt ein vorhandenes zurück und protokolliert den Eingang unter derselben
+KT-Nummer. Ein aktiver, eindeutig zugeordneter Containerartikel und eine
+Online-Verbindung sind erforderlich. Ein bereits im Lager stehender Container
+wird nicht nochmals gezählt. Wiederholte Übermittlung derselben Retoure
+verwendet dieselbe Bewegungskennung. Importierte Altdaten werden nicht gebucht.

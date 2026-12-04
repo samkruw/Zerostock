@@ -1,4 +1,5 @@
 import {startJob, stepsForMode, containerComplete, captureAllowed, galleryEntries, mayExport} from './workflow.mjs';
+import {canBookReturn, returnMovementId, returnTarget, matchesReturnMovement} from './return-stock.mjs';
 import {normalizeKT, warehouseLinks, suggestWarehouseContainers} from './model.mjs';
 
 function element(tag, cls, text) {
@@ -154,7 +155,25 @@ export function mountTrack(root, context) {
     if(container) {
       body.append(element('h4','','Container '+(index+1)+' von '+job.containers.length));
       note(body,[container.type,container.number].filter(Boolean).join(' · ')||'Etikett ausstehend');
-      if(!legacy && context.can('write')) editLabel(body,container);
+      const stockReturn=job.mode==='return' && context.bookReturn;
+      if(!legacy && context.can('write') && !(stockReturn && canBookReturn(job,index))) editLabel(body,container);
+      if(stockReturn && !legacy && canBookReturn(job,index)) {
+        const target=returnTarget(context.getCartons(),container.type,container.cartonId);
+        const id=returnMovementId(job,index);
+        const receipt=context.getMovements().find(m=>(m.serverId||m.id)===id &&
+          matchesReturnMovement(m,{cartonId:target?.id,kt:job.kt,number:container.number}));
+        if(receipt)note(body,'Im ZeroStock-Lager eingebucht.');
+        else if(!target)note(body,'Kein eindeutiger Containerartikel im Bestand. Lege den Containertyp als Lagerartikel an und öffne die Retoure erneut.');
+        else {
+          note(body,'Lagerartikel: '+target.article+' · '+target.name);
+          button(body,'Retoure einbuchen',async()=>{
+            await approve('write','photos');
+            const result=await context.bookReturn(job,index);
+            await openJob(job.jobId,index);
+            notice.textContent=result.pending?'Lagerbuchung wartet auf Synchronisierung.':'Container im ZeroStock-Lager eingebucht.';
+          },{permit:'write',primary:true});
+        }
+      }
       if(context.can('photos')){
         for(const [i,step] of steps.entries()) {
           const photo=container.photos?.[step.id];
@@ -214,14 +233,16 @@ export function mountTrack(root, context) {
     const save=async(selected)=>{
       await approve('write');
       const typed=type.value.trim(), number=serial.value.trim();
-      if(!typed||!number||/[\x00-\x1f\x7f]/.test(number))throw Error('Containertyp und Etikettennummer eingeben.');
+      if(!typed||!number||number.length>120||/[\x00-\x1f\x7f]/.test(number)||/[\uD800-\uDFFF]/u.test(number))throw Error('Containertyp und Etikettennummer eingeben.');
       const matches=context.getCartons().filter(c=>Object.values(c.containerUnits||{}).some(unit=>unit.number===number));
       const match=matches.find(c=>[c.name,c.article].includes(typed) && (!selected || c.id===selected.cartonId));
-      if(!/^\d{4}$/.test(number) && !match)throw Error('Vierstellige Nummer oder registrierte Seriennummer mit passendem Containertyp verwenden.');
+      if(!(job.mode==='return' && context.bookReturn) && !/^\d{4}$/.test(number) && !match)throw Error('Vierstellige Nummer oder registrierte Seriennummer mit passendem Containertyp verwenden.');
       if(matches.length && !match)throw Error('Containertyp aus dem Seriennummernregister übernehmen: '+matches.map(c=>c.name||c.article).join(', '));
       if(job.containers.some((c,i)=>i!==index && c.number===number && (!match || (c.cartonId ? c.cartonId===match.id : c.type===typed))))throw Error('Container ist im Vorgang bereits erfasst.');
       const changed=structuredClone(job);
-      Object.assign(changed.containers[index],{type:typed,number,cartonId:match?.id || null});
+      const target=job.mode==='return' && context.bookReturn ?
+        returnTarget(context.getCartons(),typed,match?.id) : null;
+      Object.assign(changed.containers[index],{type:typed,number,cartonId:match?.id || target?.id || null});
       await saveAndOpen(changed);
     };
     button(row,'Etikett scannen',async()=>{await approve('write');const value=await context.scanSerial();valid();if(value)serial.value=value;});

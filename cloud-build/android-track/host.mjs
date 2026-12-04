@@ -1,3 +1,4 @@
+import {canBookReturn, returnMovementId, returnTarget} from './return-stock.mjs';
 import { mountTrack } from './ui.mjs';
 import { createTrackStore } from './store.mjs';
 import { createMedia } from './media.mjs';
@@ -134,6 +135,28 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
         user:s.user, can:s.can, approve:s.approve, store:s.store, media:s.media, migration,
         getCartons:()=>s.can('read') ? shell.state().cartons : [],
         getMovements:()=>s.can('read') ? shell.state().movements : [],
+        ...(config.pilotProjectId && shell.bookReturn ? {bookReturn:async(job,index)=>{
+          await s.approve('write');await s.approve('photos');
+          if(!navigator.onLine || !shell.state().connected)throw Error('Zum Einbuchen bitte online gehen.');
+          const synced=await s.store.sync();
+          if(synced.blocked)throw Error('Retoure noch nicht synchronisiert. Bitte Konflikte prüfen.');
+          let current=await s.store.getJob(job.jobId);
+          if(!s.can('write')||!s.can('photos')||!canBookReturn(current,index)||
+             current.revision!==job.revision)throw Error('Retoure erneut öffnen und Etikett prüfen.');
+          const c=current.containers[index], target=returnTarget(shell.state().cartons,c.type,c.cartonId);
+          if(!target)throw Error('Kein eindeutiger Containerartikel im ZeroStock-Bestand.');
+          if(!c.cartonId){
+            const locked=structuredClone(current);
+            locked.containers[index].cartonId=target.id;
+            const saved=await s.store.saveJob(current.kt,locked,{expectedRevision:current.revision});
+            const confirmed=await s.store.sync();
+            current=await s.store.getJob(job.jobId);
+            if(confirmed.blocked||current.revision!==saved.revision||current.containers[index]?.cartonId!==target.id)
+              throw Error('Lagerzuordnung noch nicht bestätigt. Retoure erneut öffnen.');
+          }
+          if(!s.can('write')||!s.can('photos'))throw Error('Berechtigung fehlt.');
+          return shell.bookReturn({id:returnMovementId(current,index),cartonId:target.id,kt:current.kt,number:c.number},s.uid);
+        }} : {}),
         scanSerial:()=>scanLabel(shell,s.view.signal), sync:()=>s.store.sync()
       });
     } catch {
