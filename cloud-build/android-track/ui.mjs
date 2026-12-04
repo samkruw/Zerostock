@@ -28,6 +28,12 @@ function field(parent, title, value='', opts={}) {
 function note(parent,text) {parent.append(element('p','note',text));}
 function date(value) {return value?new Date(value).toLocaleString('de-CH'):'–';}
 function label(job) {return (job.mode==='return'?'Retoure':'Lieferung')+' · '+job.reference+(jobDate(job)?' · '+formatOperationDate(jobDate(job)):'');}
+// Android paste/scans can add invisible formatting characters to a numeric label.
+function cleanLabelNumber(value){
+  const text=value.trim();
+  const digits=text.replace(/[\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g,'');
+  return /^[0-9]+$/.test(digits)?digits:text;
+}
 function message(err) {return err?.message || 'Vorgang konnte nicht abgeschlossen werden.';}
 
 export function mountTrack(root, context) {
@@ -254,7 +260,8 @@ export function mountTrack(root, context) {
       body.append(element('h4','','Container '+(index+1)+' von '+job.containers.length));
       note(body,[container.type,container.number].filter(Boolean).join(' · ')||'Etikett ausstehend');
       const stockReturn=job.mode==='return' && context.bookReturn;
-      if(!legacy && context.can('write') && !(stockReturn && canBookReturn(job,index))) editLabel(body,container);
+      const saveLabel=!legacy && context.can('write') && !(stockReturn && canBookReturn(job,index))
+        ? editLabel(body,container) : null;
       if(stockReturn && !legacy && canBookReturn(job,index)) {
         const target=returnTarget(context.getCartons(),container.type,container.cartonId);
         const id=returnMovementId(job,index);
@@ -281,8 +288,18 @@ export function mountTrack(root, context) {
           note(row,step.hint);
           const actionsRow=actions(row);
           if(photo)button(actionsRow,'Ansehen',()=>preview(job,{container,index,step:step.id,photo},()=>openJob(id,index)));
-          if(!legacy && context.can('write'))button(actionsRow,photo?'Erneut aufnehmen':'Foto aufnehmen',
-            ()=>capture(job,index,step),{disabled:!captureAllowed(container,steps,i)});
+          if(!legacy && context.can('write')){
+            const saveFirst=!container.number && i===0 && Boolean(saveLabel);
+            button(actionsRow,photo?'Erneut aufnehmen':'Foto aufnehmen',async()=>{
+              if(!saveFirst)return capture(job,index,step);
+              // Take a snapshot of the entered values before requesting permissions/network.
+              const values=saveLabel.values();
+              await approve('photos','write');
+              const saved=await saveLabel.save(undefined,values);
+              await capture(saved,index,step);
+            },{disabled:!saveFirst&&!captureAllowed(container,steps,i)});
+            if(saveFirst)note(row,'Das Etikett wird vor dem Öffnen der Kamera gespeichert.');
+          }
           body.append(row);
         }
         for(const entry of galleryEntries(job).filter(e=>e.index===index && !steps.some(s=>s.id===e.step))) {
@@ -336,10 +353,15 @@ export function mountTrack(root, context) {
         await save(unit);
       });
     }
-    const save=async(selected)=>{
+    const values=()=>({typed:type.value.trim(),number:cleanLabelNumber(serial.value)});
+    const save=async(selected,entered=values())=>{
+      const {typed,number}=entered;
+      if(!typed){type.focus?.();throw Error('Bitte zuerst den Containertyp eingeben.');}
+      if(!number){serial.focus?.();throw Error('Bitte zuerst die Seriennummer vom Etikett eingeben.');}
+      if(number.length>120||/[\x00-\x1f\x7f]/.test(number)||/[\uD800-\uDFFF]/u.test(number)){
+        serial.focus?.();throw Error('Die Seriennummer enthält ungültige Zeichen. Bitte direkt vom Etikett neu eintippen.');
+      }
       await approve('write');
-      const typed=type.value.trim(), number=serial.value.trim();
-      if(!typed||!number||number.length>120||/[\x00-\x1f\x7f]/.test(number)||/[\uD800-\uDFFF]/u.test(number))throw Error('Containertyp und Etikettennummer eingeben.');
       const matches=context.getCartons().filter(c=>Object.values(c.containerUnits||{}).some(unit=>unit.number===number));
       const match=matches.find(c=>[c.name,c.article].includes(typed) && (!selected || c.id===selected.cartonId));
       if(!(job.mode==='return' && context.bookReturn) && !/^\d{4}$/.test(number) && !match)throw Error('Vierstellige Nummer oder registrierte Seriennummer mit passendem Containertyp verwenden.');
@@ -349,7 +371,7 @@ export function mountTrack(root, context) {
       const target=job.mode==='return' && context.bookReturn ?
         returnTarget(context.getCartons(),typed,match?.id) : null;
       Object.assign(changed.containers[index],{type:typed,number,cartonId:match?.id || target?.id || null});
-      await saveAndOpen(changed);
+      return saveAndOpen(changed);
     };
     const ocrSuggestions=element('div','actions');row.append(ocrSuggestions);
     button(row,'Etikett scannen',async()=>{await approve('write');ocrSuggestions.replaceChildren();const value=await context.scanSerial();valid();if(value)serial.value=value;});
@@ -378,12 +400,14 @@ export function mountTrack(root, context) {
       });
     },{permit:'photos'});
     button(row,'Etikett übernehmen',()=>save());
+    return {save,values};
   }
 
   async function saveAndOpen(record){
     record.updatedAt=Date.now();record.currentIndex=index;
     const saved=await store.saveJob(record.kt,record,{expectedRevision:record.revision});
     await openJob(saved.jobId,index);
+    return saved;
   }
   async function capture(record,position,step) {
     await approve('photos','write');

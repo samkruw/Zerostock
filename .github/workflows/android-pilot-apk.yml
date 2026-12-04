@@ -44,7 +44,7 @@ jobs:
           node --test cloud-build/prepare-release.test.mjs cloud-build/restore-source.test.mjs
           node --experimental-sqlite --test cloud-build/track-gateway/pilot-device.test.mjs cloud-build/track-gateway/service.test.mjs cloud-build/track-gateway/worker.test.mjs
           src="$RUNNER_TEMP/zerostock-pilot/src"
-          node cloud-build/restore-source.mjs "$src" 6.0.0-beta.4
+          node cloud-build/restore-source.mjs "$src" 6.0.0-beta.5
           config="$RUNNER_TEMP/pilot-firebase.json"
           if [[ "$ONLINE" == true ]]; then
             [[ -n "$PILOT_WEB_CONFIG" && -n "$PILOT_ENDPOINT" ]]
@@ -72,7 +72,7 @@ jobs:
       - name: Prepare native project and isolate app ID
         working-directory: ${{ env.ZS_SRC }}
         env:
-          ZEROSTOCK_VERSION_NAME: 6.0.0-beta.4
+          ZEROSTOCK_VERSION_NAME: 6.0.0-beta.5
           ZEROSTOCK_VERSION_CODE: ${{ github.run_number }}
         run: |
           npx cap add android
@@ -133,7 +133,7 @@ jobs:
             [[ "$cert" == "${EXPECTED_PILOT_SHA256,,}" ]]
           fi
           badging="$("$toolpath/aapt" dump badging "$out")"
-          grep -Fq "package: name='$APK_PACKAGE' versionCode='$GITHUB_RUN_NUMBER' versionName='6.0.0-beta.4'" <<<"$badging"
+          grep -Fq "package: name='$APK_PACKAGE' versionCode='$GITHUB_RUN_NUMBER' versionName='6.0.0-beta.5'" <<<"$badging"
           if grep -q 'application-debuggable' <<<"$badging"; then exit 1; fi
           if [[ "$APK_MODE" == installcheck ]]; then
             if grep -q 'android.permission.INTERNET' <<<"$badging"; then exit 1; fi
