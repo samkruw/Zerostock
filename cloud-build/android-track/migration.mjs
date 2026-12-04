@@ -1,4 +1,5 @@
-import {jobKt, normalizeKT} from './model.mjs';
+import {normalizeKT, portableRecord, stableJSON} from './model.mjs';
+import {containerComplete, stepsForMode} from './workflow.mjs';
 
 const utf8=new TextDecoder('utf-8',{fatal:true});
 const forbidden=new Set(['__proto__','constructor','prototype']);
@@ -35,39 +36,90 @@ export async function readBackup(file){
   return {manifest,photos};
 }
 
+export function isImportedJob(job){
+  return Boolean(job?.imported || job?.legacySource || job?.legacy || job?.source==='migration');
+}
+export function isReadOnlyImportedJob(job){
+  return isImportedJob(job) && job.migrationState!=='resumable';
+}
+function migrationKT(...candidates){
+  const known=[...new Set(candidates.filter(v=>v!==undefined && v!==null && v!=='').map(normalizeKT))];
+  if(known.length!==1)throw Error('Keine eindeutige KT-Zuordnung.');
+  return known[0];
+}
+function explicitLink(links,id){
+  return Object.hasOwn(links,id)&&links[id]?normalizeKT(links[id]):null;
+}
+function migrationState(job){
+  const steps=stepsForMode(job.mode);
+  const expected=job.containerCount??job.containers.length;
+  if(!Number.isInteger(expected)||expected<1||expected!==job.containers.length)return 'archived';
+  return job.containers.every(c=>c?.number&&(c.completedAt||containerComplete(c,steps)))?'archived':'resumable';
+}
+async function identify(record){
+  const bytes=new TextEncoder().encode(stableJSON(portableRecord(record)));
+  return {...record,migrationFingerprint:await digest(bytes)};
+}
+
 export async function prepareImport(file,{store,media,links={},uid}){
   const {manifest,photos}=await readBackup(file);
   const unmapped=[],jobs=[];
   for(const original of manifest.jobs){
-    if(typeof original.jobId!=='string')throw Error('Vorgangskennung fehlt.');
+    if(typeof original.jobId!=='string'||!['delivery','return'].includes(original.mode)||!Array.isArray(original.containers)||
+       original.containers.some(c=>!c||typeof c!=='object'||Array.isArray(c)))throw Error('Ungültiger Altvorgang.');
     let kt;
-    try{kt=links[original.jobId]?normalizeKT(links[original.jobId]):jobKt(original);}
-    catch{unmapped.push({id:original.jobId,reference:original.reference});continue;}
-    // A stable source identity makes repeat imports converge on the same record.
-    jobs.push({...original,kt,imported:true,legacySource:'containertrack-v12-db'});
+    try{
+      kt=explicitLink(links,original.jobId)||migrationKT(original.kt,
+        original.mode==='delivery'?original.deliveryMeta?.zrh:original.returnMeta?.kt);
+    }catch{
+      unmapped.push({id:original.jobId,reference:original.reference,kind:'job'});continue;
+    }
+    // Return Number is preserved verbatim; it is not a KT, even if it is numeric.
+    const record={...original,kt,imported:true,legacySource:'containertrack-v12-db',migrationState:migrationState(original)};
+    // Imported metadata may not supply an identity used as proof of a previous import.
+    delete record.migrationFingerprint;
+    jobs.push(record);
   }
-  let timers=[];
+  const timers=[];
   const raw=manifest.localStorage?.['containertrack-v15-logger-reminders'];
   if(raw){
     const items=JSON.parse(raw);
     if(!Array.isArray(items))throw Error('Ungültige Timer-Sicherung.');
-    timers=items.map(timer=>{
-      const job=jobs.find(j=>j.reference===timer.reference);
-      return {...timer,id:timer.id,kt:timer.kt?normalizeKT(timer.kt):job?.kt};
-    });
+    for(const timer of items){
+      if(!timer||typeof timer.id!=='string')throw Error('Ungültiger Timer in der Sicherung.');
+      const mapKey='timer:'+timer.id;
+      const candidates=timer.jobId
+        ?jobs.filter(j=>j.jobId===timer.jobId)
+        :jobs.filter(j=>j.deliveryMeta?.loggerReminderId===timer.id);
+      const linked=candidates.length?candidates:(!timer.jobId && typeof timer.reference==='string' && timer.reference
+        ?jobs.filter(j=>j.mode==='delivery' && j.reference===timer.reference):[]);
+      let kt;
+      try{
+        kt=explicitLink(links,mapKey)||migrationKT(timer.kt,...linked.map(j=>j.kt));
+      }catch{
+        unmapped.push({id:mapKey,reference:timer.reference||timer.id,kind:'timer'});continue;
+      }
+      const record={...timer,kt};
+      delete record.migrationFingerprint;
+      timers.push(await identify(record));
+    }
   }
   // Blob data is validated in preview and persisted only after explicit confirmation.
-  const converted=await serializePhotos(jobs,async(blob,path)=>media.describePhoto(blob));
-  const preview=await store.importRecords({jobs:converted,timers:timers.filter(t=>t.kt)},{dryRun:true});
+  const descriptions=await serializePhotos(jobs,blob=>media.describePhoto(blob));
+  const converted=await Promise.all(descriptions.map(identify));
+  const preview=await store.importRecords({jobs:converted,timers},{dryRun:true});
   const report={...preview,jobs:jobs.length,photos:photos.length,timers:timers.length,unmapped,
-    canCommit:unmapped.length===0&&preview.conflicts===0&&timers.every(t=>t.kt)};
+    resumable:jobs.filter(j=>j.migrationState==='resumable').length,archived:jobs.filter(j=>j.migrationState==='archived').length,
+    canCommit:unmapped.length===0&&preview.conflicts===0};
   let consumed=false;
   return {report,async commit(){
     if(consumed||!report.canCommit)throw Error('Testmigration zuerst erfolgreich abschließen.');
     // Preserve the verified backup itself locally before any imported record is committed.
     if(!media.saveMigrationBackup)throw Error('Lokale Sicherung vor dem Import ist nicht verfügbar.');
     await media.saveMigrationBackup(file);
-    const records=await serializePhotos(jobs,(blob,path)=>media.importPhoto({uid,blob,filename:path.join('-')+'.jpg'}));
+    const persisted=await serializePhotos(jobs,(blob,path)=>media.importPhoto({uid,blob,filename:path.join('-')+'.jpg'}));
+    const records=await Promise.all(persisted.map(identify));
+    if(records.some((r,i)=>r.migrationFingerprint!==converted[i].migrationFingerprint))throw Error('Importierte Fotos entsprechen nicht der geprüften Sicherung.');
     const result=await store.importRecords({jobs:records,timers},{dryRun:false});
     if(result.conflicts)throw Error('Daten haben sich geändert. Testmigration erneut ausführen.');
     consumed=true;

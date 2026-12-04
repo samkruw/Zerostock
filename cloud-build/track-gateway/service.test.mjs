@@ -147,3 +147,30 @@ test('server configuration supports the existing European database and rejects c
   }
   assert.throws(()=>serverConfiguration({...base,FIREBASE_DATABASE_EMULATOR_HOST:'127.0.0.1:9000'}));
 });
+
+test('pilot date corrections are atomic, journalled, protect both dates and do not change booking identity',async()=>{
+  const t=setup();await t.call('a','sync',order());
+  const make=(id,date,createdAt=123)=>job({id,body:{kt:'KT0007',jobId:id,operationDate:date,
+    createdAt,reference:'TEST-R01',mode:'return',containers:[{number:'00235',cartonId:'A',photos:{}}]}});
+  const original=make('original','2026-12-04'), conflicting=make('conflict','2026-12-03');
+  await t.call('a','sync',original);
+  await t.call('b','sync',conflicting);
+  const correct={id:'original',date:'2026-12-03',baseRevision:1,eventId:'correct-1'};
+  await assert.rejects(t.call('a','correctJobDate',correct),{status:409});
+  const allowed={...correct,date:'2026-12-05',eventId:'correct-2'};
+  await t.call('admin','setGrants',{uid:'b',permissions:{...all,write:false}});
+  await assert.rejects(t.call('b','correctJobDate',allowed),{status:403});
+  assert.deepEqual(await t.call('a','correctJobDate',allowed),{revision:2});
+  assert.deepEqual(await t.call('a','correctJobDate',allowed),{revision:2});
+  const read=await t.call('a','list'), actual=read.records.find(x=>x.id==='original');
+  assert.equal(actual.body.createdAt,original.body.createdAt);
+  assert.equal(actual.body.jobId,original.id);
+  assert.deepEqual(actual.body.containers,original.body.containers);
+  assert.equal(actual.body.operationDate,'2026-12-05');
+  assert.equal(read.events.filter(x=>x.dateCorrection).length,1);
+  assert.deepEqual(read.events.find(x=>x.dateCorrection).dateCorrection,{from:'2026-12-04',to:'2026-12-05',at:now,actorUid:'a'});
+  for(const date of ['2026-12-04','2026-12-05'])await assert.rejects(t.call('a','sync',make('duplicate-'+date,date)),{status:409});
+  const stale={...actual.body,operationDate:'2026-12-06'};
+  await assert.rejects(t.call('a','sync',{...original,body:stale,baseRevision:2,eventId:'avoid-date-action'}),{status:409});
+  assert.equal((await t.call('a','authorize')).features.dateCorrection,true);
+});

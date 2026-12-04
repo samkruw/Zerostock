@@ -53,6 +53,26 @@ function payload(value) {
 }
 function decode(row) { return {...JSON.parse(row.body), revision:row.revision}; }
 const idColumn = {order:'kt',job:'jobId',timer:'id'};
+const photoHashFormat=/^[a-f0-9]{64}$/;
+const migrationHashFormat=/^[a-f0-9]{64}$/;
+function keepMatchingLocalPhotoPaths(body,old,uid){
+  const prefix='container-track/'+encodeURIComponent(uid).replaceAll('.','%2E')+'/photos/';
+  function withPath(remote,local){
+    const hash=remote?.contentHash;
+    if(typeof hash!=='string'||!photoHashFormat.test(hash)||local?.path!==prefix+hash+'.jpg')return remote;
+    return {...remote,path:local.path};
+  }
+  if(!Array.isArray(body.containers)||!Array.isArray(old?.containers))return body;
+  return {...body,containers:body.containers.map((c,i)=>{
+    const prior=old.containers[i];
+    if(!c?.photos||!prior?.photos||prior.number!==c.number)return c;
+    return {...c,photos:Object.fromEntries(Object.entries(c.photos).map(([step,photo])=>{
+      const local=prior.photos[step];
+      if(photo?.blob?.contentHash)return [step,{...photo,blob:withPath(photo.blob,local?.blob)}];
+      return [step,withPath(photo,local)];
+    }))};
+  })};
+}
 
 export function createTrackStore({uid, can, isCurrent, gateway, database}) {
   checkId(uid);
@@ -109,7 +129,8 @@ export function createTrackStore({uid, can, isCurrent, gateway, database}) {
     [uid,normalizeKT(kt)])).map(row=>{
       const body=JSON.parse(row.body);
       if(!can('photos'))for(const container of body.containers||[])delete container.photos;
-      return {...row,body,reference:body.reference||''};
+      const dateCorrection=body._auditDateCorrection;delete body._auditDateCorrection;
+      return {...row,body,reference:body.reference||'',...(dateCorrection?{dateCorrection}:{})};
     });
   const save = (kind,value,base) => use('write',async sql => {
     await ensure(sql,value.kt);
@@ -147,16 +168,23 @@ export function createTrackStore({uid, can, isCurrent, gateway, database}) {
     return use('import',async sql=>{
       const records=[...jobs.map(body=>['job',body]),...timers.map(body=>['timer',body])];
       const report={inserted:0,duplicates:0,conflicts:0};
+      const inserted=[], seen=new Set();
       for(const [kind,body] of records){
         const id=checkId(body[idColumn[kind]]), kt=jobKt(body);
+        const dedupeKey=JSON.stringify([kind,id]);
+        if(seen.has(dedupeKey)){report.conflicts++;continue;}
+        seen.add(dedupeKey);
         const old=await readRecord(sql,kind,id);
         if(old){
-          if(stableJSON(portableRecord(JSON.parse(old.body)))===stableJSON(portableRecord({...body,kt})))report.duplicates++;
+          const previous=JSON.parse(old.body);
+          const sameSource=typeof body.migrationFingerprint==='string' && migrationHashFormat.test(body.migrationFingerprint) &&
+            body.migrationFingerprint===previous.migrationFingerprint;
+          if(old.kt===kt&&(sameSource||stableJSON(portableRecord(previous))===stableJSON(portableRecord({...body,kt}))))report.duplicates++;
           else report.conflicts++;
-        }else report.inserted++;
+        }else{report.inserted++;inserted.push([kind,body,kt]);}
       }
       if(dryRun || report.conflicts)return report;
-      for(const [kind,body] of records){const kt=jobKt(body);await ensure(sql,kt,'import');await put(sql,kind,{...body,kt},0,'import');}
+      for(const [kind,body,kt] of inserted){await ensure(sql,kt,'import');await put(sql,kind,{...body,kt},0,'import');}
       return report;
     },!dryRun);
   }
@@ -204,14 +232,18 @@ export function createTrackStore({uid, can, isCurrent, gateway, database}) {
         if(pending.length)continue;
         if(!Number.isSafeInteger(record.revision)||record.revision<1)throw Error('Ungültige Serverversion.');
         const old=await readRecord(sql,record.kind,id);
-        if(!old||old.revision<=record.revision)await sql.run('INSERT OR REPLACE INTO track_records(uid,kind,id,kt,revision,body) VALUES(?,?,?,?,?,?)',[uid,record.kind,id,kt,record.revision,payload(record.body)]);
+        if(!old||old.revision<=record.revision){
+          const body=old&&record.kind==='job'?keepMatchingLocalPhotoPaths(record.body,JSON.parse(old.body),uid):record.body;
+          await sql.run('INSERT OR REPLACE INTO track_records(uid,kind,id,kt,revision,body) VALUES(?,?,?,?,?,?)',[uid,record.kind,id,kt,record.revision,payload(body)]);
+        }
       }
       for(const event of remote.events||[]){
         const eventId=event.actorUid===uid?checkId(event.eventId):'remote-'+checkId(event.historyId);
         if(!Number.isSafeInteger(event.revision)||event.revision<1||!Number.isSafeInteger(event.at)||event.at<0||!['order','job','timer'].includes(event.kind))throw Error('Ungültiger Verlauf.');
         const kt=normalizeKT(event.kt);
+        const historyBody=event.dateCorrection?{...event.body,_auditDateCorrection:event.dateCorrection}:event.body||{};
         await sql.run('INSERT OR IGNORE INTO track_events(uid,event_id,kind,record_id,kt,base_revision,created_at,state,body) VALUES(?,?,?,?,?,?,?,?,?)',
-          [uid,eventId,event.kind,checkId(event.id),kt,event.revision-1,event.at,'synced',payload(event.body||{})]);
+          [uid,eventId,event.kind,checkId(event.id),kt,event.revision-1,event.at,'synced',payload(historyBody)]);
       }
       return {synced,blocked};
     },true);

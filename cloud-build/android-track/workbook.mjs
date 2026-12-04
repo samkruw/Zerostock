@@ -34,13 +34,23 @@ export function createWorkbook(job) {
   ]);
 }
 
-// Reuse the original four-digit OCR fallback. Ambiguous readings require confirmation.
-export function plateNumber(text) {
-  const raw = String(text || '').toUpperCase().replace(/[OQD]/g,'0').replace(/[IL]/g,'1').replace(/S/g,'5').replace(/B/g,'8');
-  const candidates = [...new Set(Array.from(raw.matchAll(/(?:^|\D)(\d{4})(?=\D|$)/g), match=>match[1]))];
-  return candidates.length === 1 ? candidates[0] : '';
+// Do not save raw OCR output. Trailing punctuation is fine but digits inside a
+// date, amount, decimal or arbitrary machine token are not serial candidates.
+export function plateCandidates(text, known=[]) {
+  const raw=String(text??'').normalize('NFKC').slice(0,16000);
+  const numeric=new Set();
+  for(const match of raw.matchAll(/(^|[^\p{L}\p{N}._/+–—−-])([0-9]{4,12})(?=$|[^\p{L}\p{N}._/+–—−-])/gu)){
+    numeric.add(match[2]);
+  }
+  const tokens=new Set(raw.match(/[\p{L}\p{N}][\p{L}\p{N}._/+–—−-]*/gu)||[]);
+  const labels=new Set(raw.split(/\r?\n/).map(line=>line.trim()));
+  const existing=known.filter(value=>typeof value==='string' && value && (tokens.has(value)||labels.has(value)));
+  return [...new Set([...existing,...numeric])];
 }
-
+export function plateNumber(text) {
+  const candidates=plateCandidates(text);
+  return candidates.length===1?candidates[0]:'';
+}
 export function pathPart(value) {
   const part = String(value ?? '');
   if (!part || part.length > 120 || /[\u0000-\u001f\u007f/\\:*?"<>|#%]/.test(part) || /^[. ]|[. ]$/.test(part) || part === '..') {

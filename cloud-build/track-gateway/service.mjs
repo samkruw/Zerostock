@@ -2,6 +2,8 @@ import {createHash,randomUUID} from 'node:crypto';
 import {grants,validateGrants,validId,requestHash,checkAttestation,fail} from './policy.mjs';
 import {normalizeKT,stableJSON,portableRecord} from '../android-track/model.mjs';
 
+import {datedJobKey,jobDate,validOperationDate} from '../android-track/job-date.mjs';
+
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const keys={order:'kt',job:'jobId',timer:'id'};
 const lease=8*60*60*1000;
@@ -29,6 +31,27 @@ function checkedBody(command){
   const encoded=stableJSON(portableRecord(body));
   if(Buffer.byteLength(encoded)>512*1024||/(?:"__proto__"|"constructor"|"prototype")\s*:/.test(encoded))fail(400,'Ungültige Metadaten.');
   return encoded;
+}
+function datedIdentity(body, fallback=false){
+  if(!body?.operationDate&&!fallback)return null;
+  try{return datedJobKey(body.kt,body.mode,jobDate(body),body.reference);}
+  catch{return null;}
+}
+function assertAvailableDate(state, recordKey, candidate, current){
+  const identity=datedIdentity(candidate);
+  if(!identity)fail(400,'Ungültiges Vorgangsdatum oder Referenz.');
+  const alias=digest(identity);
+  if(state.dateAliases?.[alias] && state.dateAliases[alias]!==recordKey)fail(409,'Vorgang mit diesem Datum existiert bereits.');
+  for(const [key,record] of Object.entries(state.records)){
+    if(key===recordKey||record.kind!=='job'||record.kt!==candidate.kt)continue;
+    if(datedIdentity(JSON.parse(record.bodyJSON),true)===identity)fail(409,'Vorgang mit diesem Datum existiert bereits.');
+  }
+  if(current){
+    const previous=datedIdentity(current,true);
+    state.dateAliases??={};
+    if(previous)state.dateAliases[digest(previous)]??=recordKey;
+    state.dateAliases[alias]=recordKey;
+  }
 }
 function photoState(body){
   return stableJSON((body?.containers||[]).filter(container=>Object.keys(container.photos||{}).length).map(container=>({
@@ -66,7 +89,7 @@ export function createTrackService({verifyIdToken,decodeIntegrity,verifyDevice,r
     object(envelope);object(envelope.input);
     validId(envelope.nonce);
     const checkDevice=verifyDevice?.({uid,idToken,message,integrityToken,envelope,time});
-    const allowed=['authorize','list','sync','getGrants','setGrants'];
+    const allowed=['authorize','list','sync','getGrants','setGrants','correctJobDate'];
     if(!allowed.includes(envelope.action))fail(400,'Unbekannte Aktion.');
     const profile=await readProfile(uid);
     if(!profile||profile.active===false||!['admin','employee'].includes(profile.role))fail(403,'Kein Modulzugriff.');
@@ -89,7 +112,7 @@ export function createTrackService({verifyIdToken,decodeIntegrity,verifyDevice,r
       if(!state.nonces[nonceKey]&&Object.keys(state.nonces).length>=10000)fail(429,'Zu viele Anfragen.');
       state.nonces[nonceKey]={expiresAt:time+120000,owner:executionId};
       const {action,input}=envelope;
-      if(action==='authorize')return {uid,permissions:rights,issuedAt:time,expiresAt:time+lease};
+      if(action==='authorize')return {uid,permissions:rights,issuedAt:time,expiresAt:time+lease,features:{dateCorrection:true}};
       if(action==='getGrants')return state.grants[target]||Object.fromEntries(Object.keys(rights).map(key=>[key,false]));
       if(action==='setGrants'){
         state.grants[target]=validateGrants(input.permissions);
@@ -98,8 +121,34 @@ export function createTrackService({verifyIdToken,decodeIntegrity,verifyDevice,r
       if(action==='list'){
         const records=page(state.records,input.recordsAfter),events=page(state.events,input.eventsAfter);
         return {records:records.values.map(record=>readable(record,rights)),
-          events:events.values.map(event=>({historyId:event.historyId,actorUid:event.uid,eventId:event.eventId,kind:event.kind,id:event.id,kt:event.kt,at:event.at,revision:event.revision,body:readable(event,rights).body})),
+          events:events.values.map(event=>({historyId:event.historyId,actorUid:event.uid,eventId:event.eventId,kind:event.kind,id:event.id,kt:event.kt,at:event.at,revision:event.revision,...(event.dateCorrection?{dateCorrection:event.dateCorrection}:{}),body:readable(event,rights).body})),
           recordsAfter:records.next,eventsAfter:events.next};
+      }
+      if(action==='correctJobDate'){
+        if(!rights.write)fail(403,'Schreibberechtigung fehlt.');
+        const {id,date,eventId,baseRevision}=input;
+        if(typeof id!=='string'||id.length>180||!validOperationDate(date)||!Number.isSafeInteger(baseRevision)||baseRevision<1)
+          fail(400,'Ungültige Datumskorrektur.');
+        validId(eventId);
+        const key='job:'+digest(id), eventKey=digest(uid+'\n'+eventId);
+        const fingerprint=digest(stableJSON({action,id,date,eventId,baseRevision}));
+        const duplicate=state.events[eventKey];
+        if(duplicate){
+          if(duplicate.fingerprint!==fingerprint)fail(409,'Abweichende Datumskorrektur.');
+          return {revision:duplicate.revision};
+        }
+        const record=state.records[key];
+        if(!record||record.revision!==baseRevision)fail(409,'Vorgang erneut öffnen.');
+        const old=JSON.parse(record.bodyJSON);
+        if(old.imported||old.legacy||old.legacySource||old.source==='migration')fail(403,'Archivdatum bleibt unverändert.');
+        if(date===old.operationDate)return {revision:record.revision};
+        const correction={from:jobDate(old),to:date,at:time,actorUid:uid};
+        const body={...old,operationDate:date,updatedAt:time,lastDateCorrection:correction};
+        assertAvailableDate(state,key,body,old);
+        const bodyJSON=stableJSON(body), revision=record.revision+1;
+        state.records[key]={...record,revision,bodyJSON};
+        state.events[eventKey]={uid,eventId,kind:'job',id,kt:record.kt,at:time,clientAt:time,historyId:eventKey,revision,fingerprint,bodyJSON,dateCorrection:correction};
+        return {revision};
       }
       const encoded=checkedBody(input), key=input.kind+':'+digest(input.id);
       const eventKey=digest(uid+'\n'+input.eventId);
@@ -114,6 +163,19 @@ export function createTrackService({verifyIdToken,decodeIntegrity,verifyDevice,r
       if(previous&&previous.kt!==input.kt)fail(409,'Datensatz gehört zu einem anderen Auftrag.');
       const oldBody=previous?JSON.parse(previous.bodyJSON):null;
       if(input.kind==='job'&&!rights.photos&&photoState(input.body)!==photoState(oldBody))fail(403,'Fotoberechtigung fehlt.');
+      if(input.kind==='job'){
+        if(oldBody&&(oldBody.operationDate!==undefined||input.body.operationDate!==undefined)&&(oldBody.operationDate!==input.body.operationDate||
+           oldBody.createdAt!==input.body.createdAt||oldBody.reference!==input.body.reference||oldBody.mode!==input.body.mode))
+          fail(409,'Datierte Vorgangsidentität darf nicht überschrieben werden.');
+        if(stableJSON(input.body.lastDateCorrection ?? null)!==stableJSON(oldBody?.lastDateCorrection ?? null))
+          fail(409,'Datumskorrekturen müssen über die eigene Aktion erfolgen.');
+        if(input.body.operationDate!==undefined){
+          if(!validOperationDate(input.body.operationDate)||!Number.isSafeInteger(input.body.createdAt)||input.body.createdAt<1)
+            fail(400,'Ungültiges Vorgangsdatum.');
+          assertAvailableDate(state,key,input.body);
+        }
+      }
+
       if(!previous&&input.kind!=='order'&&!state.records['order:'+digest(input.kt)])fail(409,'KT-Auftrag fehlt.');
       let revision=previous?.revision||0;
       // Concurrent identical creation and replay converge without overwriting.

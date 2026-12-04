@@ -7,7 +7,7 @@ export function validOperationDate(value){
   return Number.isFinite(ts)&&new Date(ts).toISOString().slice(0,10)===value;
 }
 export function operationDateAt(ts){
-  if(!Number.isFinite(ts)||ts<=0)return '';
+  if(!Number.isFinite(ts)||ts<=0||!Number.isFinite(new Date(ts).getTime()))return '';
   const p=Object.fromEntries(dateParts.formatToParts(ts).map(({type,value})=>[type,value]));
   return [p.year,p.month,p.day].join('-');
 }

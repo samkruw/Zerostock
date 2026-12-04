@@ -4,6 +4,7 @@ import {Share} from '@capacitor/share';
 import {LocalNotifications} from '@capacitor/local-notifications';
 import {createWorkbook} from './workbook.mjs';
 import {galleryEntries} from './workflow.mjs';
+import {createJobArchive} from './job-archive.mjs';
 const native=registerPlugin('TrackMedia');
 async function base64(blob){
   const bytes=new Uint8Array(await blob.arrayBuffer());
@@ -23,7 +24,7 @@ export function createMedia({uid,isCurrent,approve}){
   }
   async function read(photo){
     await permit('photos');
-    photo=photo?.path?photo:photo?.blob;
+    photo=(photo?.path||photo?.contentHash)?photo:photo?.blob;
     const prefix='container-track/'+component(uid)+'/';
     if(!photo?.path && /^[a-f0-9]{64}$/.test(photo?.contentHash||''))photo={...photo,path:prefix+'photos/'+photo.contentHash+'.jpg'};
     if(typeof photo?.path!=='string'||!photo.path.startsWith(prefix)||photo.path.includes('..'))throw Error('Ungültiger Fotopfad.');
@@ -65,31 +66,38 @@ export function createMedia({uid,isCurrent,approve}){
       const url=URL.createObjectURL(blob);urls.add(url);return url;
     },
     async recognizePlate(){await permit('photos');const result=await native.capture({ocr:true});current();return result.text||'';},
-    async exportJob(job,{includeWorkbook=true}={}){
+    async exportJob(job,{includeWorkbook=true,asArchive=false}={}){
       await permit('export');
       const root='container-track-share/'+crypto.randomUUID();
       const files=[];
       async function attachment(blob,name){
         current();const path=root+'/'+name;
-        await Filesystem.writeFile({path,directory:Directory.Cache,data:await base64(blob),recursive:true});
+        const data=await base64(blob);await permit('export');
+        await Filesystem.writeFile({path,directory:Directory.Cache,data,recursive:true});
         const result=await Filesystem.getUri({path,directory:Directory.Cache});files.push(result.uri);
       }
-      if(includeWorkbook)await attachment(await createWorkbook(job),component(job.kt)+'.xlsx');
-      for(const entry of galleryEntries(job)){
-        await attachment(await read(entry.photo),String(entry.index+1).padStart(2,'0')+'-'+component(entry.container.number)+'-'+String(entry.ordinal).padStart(2,'0')+'.jpg');
+      if(asArchive){
+        await attachment(await createJobArchive(job,read),component(job.kt)+'.zip');
+      }else{
+        if(includeWorkbook)await attachment(createWorkbook(job),component(job.kt)+'.xlsx');
+        for(const entry of galleryEntries(job)){
+          await attachment(await read(entry.photo),String(entry.index+1).padStart(2,'0')+'-'+component(entry.container.number)+'-'+String(entry.ordinal).padStart(2,'0')+'.jpg');
+        }
       }
       await permit('export');
       if(!files.length)throw Error('Keine Fotos zum Teilen vorhanden.');
-      await Share.share({title:job.kt,text:'Container Track · '+job.kt+' · '+job.reference,files,dialogTitle:includeWorkbook?'Auftrag teilen':'Fotos per E-Mail teilen'});
+      const dialogTitle=asArchive?'ZIP-Archiv teilen':includeWorkbook?'Auftrag teilen':'Fotos per E-Mail teilen';
+      await Share.share({title:job.kt,text:'Container Track · '+job.kt+' · '+job.reference,files,dialogTitle});
     },
     async scheduleLogger(timer){
       await permit('write');
       let permission=await LocalNotifications.checkPermissions();
       if(permission.display!=='granted')permission=await LocalNotifications.requestPermissions();
+      current();
       if(permission.display!=='granted')throw Error('Benachrichtigungen bitte in Android erlauben.');
       let id=0;for(const char of timer.id)id=(id*31+char.charCodeAt(0))>>>0;
       await LocalNotifications.schedule({notifications:[{id:1000000000+id%1000000000,title:'Container Track · Logger',body:timer.reference||timer.kt,
-        schedule:{at:new Date(Math.max(Date.now()+1000,timer.dueAt))},extra:{uid,trackTimerId:timer.id}}]});
+        schedule:{at:new Date(Math.max(Date.now()+1000,timer.dueAt)),allowWhileIdle:true},extra:{uid,trackTimerId:timer.id}}]});
     },
     async cancelLogger(timer){
       await permit('write');let id=0;for(const char of timer.id)id=(id*31+char.charCodeAt(0))>>>0;

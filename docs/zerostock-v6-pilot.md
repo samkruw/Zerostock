@@ -52,7 +52,7 @@ Produktionsregeln, Signierschlüssel oder API-Dienstkonten in der Testumgebung.
    auf `containerTrack` bleibt für Clients gesperrt.
 3. Die öffentliche Firebase-Webkonfiguration inkl. `databaseURL` separat als
    JSON speichern. Sie ist **kein** Dienstkontoschlüssel. Quelle wiederherstellen:
-   `node cloud-build/restore-source.mjs /absolute/new/pilot-src 6.0.0-beta.3`.
+   `node cloud-build/restore-source.mjs /absolute/new/pilot-src 6.0.0-beta.4`.
    Im wiederhergestellten Verzeichnis Node-Abhängigkeiten installieren und
    `npm run web:build` ausführen.
 4. Pilot für das eigene Projekt stagen:
@@ -132,3 +132,25 @@ wird nicht nochmals gezählt. Wiederholte Übermittlung derselben Retoure
 verwendet dieselbe Bewegungskennung. Importierte Altdaten werden nicht gebucht.
 
 Neue Lieferungen und Retouren haben ein Vorgangsdatum. Für neue Vorgänge ist die Kombination aus KT, Vorgangsart, Datum und Referenz eindeutig. Der gleiche Vorgang auf einem zweiten Gerät benutzt dieselbe Kennung; abweichende Offline-Eingaben werden als Konflikt behandelt. Die 360°-Ansicht verknüpft neben der KT-Referenz nur bekannte Paare aus Lagerartikel und Seriennummer.
+
+### Pilot-Nachbesserungen und Geräteabnahme
+
+- Neue Lieferungen und Retouren sind frei datierbar. Für bereits gespeicherte reguläre Vorgänge
+  bietet der entsprechend aktualisierte Pilot-Gateway die Online-Aktion **Datum korrigieren**.
+  Die Korrektur wird protokolliert und erzeugt keine Lagerbewegung. Altdatum und korrigiertes
+  Datum bleiben gegen versehentliche Wiederanlage derselben Referenz gesichert.
+- Vor der Migration eine Sicherung der Einzel-App behalten. Der Import erstellt zusätzlich
+  eine lokale Kopie, bevor er Pilotdaten speichert. Die Testmigration unterscheidet
+  fortsetzbare Entwürfe und Archivvorgänge. Wo keine eindeutige KT-Nummer enthalten ist,
+  muss sie zugeordnet und erneut geprüft werden. **Return Number bleibt unverändert.**
+  Der Import löst keine Lagerbuchung aus.
+- Container Track zeigt den Logger-Countdown und fällige Bestätigungen. OCR aus einem
+  aufgenommenen Bild schlägt eindeutige Etiketten vor oder lässt bei mehreren Treffern
+  auswählen; die Seriennummer wird erst mit **Etikett übernehmen** gespeichert.
+  Der frühere laufende Kamera-Ziffernscan ist damit nicht vollständig ersetzt.
+- **Fotos per E-Mail teilen** liefert nummerierte JPGs an Android-Teilen → Outlook.
+  Optional erstellt **ZIP-Archiv teilen** eine Datei mit XLSX und KT-/Container-Ordnern.
+  Kein OneDrive, kein Foto-Upload und kein automatischer Mailversand.
+- Auf echten Android-Geräten prüfen: Standortlicht und Etiketten mit führenden Nullen,
+  Logger in Standby und nach Neustart, ZIP öffnen, Outlook-Entwurf mit allen Anhängen,
+  Backup-Import mit offenem Vorgang, und zweimalige Retourenübermittlung ohne Doppelbuchung.

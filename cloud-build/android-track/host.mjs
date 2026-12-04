@@ -1,4 +1,4 @@
-import {formatOperationDate} from './job-date.mjs';
+import {formatOperationDate,jobDate} from './job-date.mjs';
 import {canBookReturn, returnMovementId, returnTarget} from './return-stock.mjs';
 import { mountTrack } from './ui.mjs';
 import { createTrackStore } from './store.mjs';
@@ -58,7 +58,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
     const revision=statusRevision;
     const order=await s.store.getOrder(ref);
     if (revision!==statusRevision || !s.can('read') || planRef.value.trim()!==ref) return;
-    const entries=trackOrderStatuses(ref,order?.jobs);
+    const entries=trackOrderStatuses(ref,(order?.jobs||[]).map(job=>({...job,operationDate:jobDate(job)})));
     if(!entries.length)return;
     const title=document.createElement('p');title.className='note';title.textContent='Container Track · '+order.kt;
     planStatus.append(title);
@@ -158,6 +158,21 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
           if(!s.can('write')||!s.can('photos'))throw Error('Berechtigung fehlt.');
           return shell.bookReturn({id:returnMovementId(current,index),cartonId:target.id,kt:current.kt,number:c.number},s.uid);
         }} : {}),
+        ...(config.pilotProjectId?{canCorrectDate:()=>s.grant?.features?.dateCorrection===true,
+          correctDate:async(job,date)=>{
+            if(!navigator.onLine || !shell.state().connected)throw Error('Für die Datumskorrektur bitte online gehen.');
+            await s.approve('write');
+            if(s.grant?.features?.dateCorrection!==true)throw Error('Datumskorrektur ist auf dem Pilotserver noch nicht verfügbar.');
+            const flushed=await s.store.sync();
+            if(flushed.blocked)throw Error('Vorgang zuerst vollständig synchronisieren.');
+            const current=await s.store.getJob(job.jobId);
+            if(!s.can('write')||!current||current.revision!==job.revision)throw Error('Vorgang erneut öffnen.');
+            const receipt=await gateway.request('correctJobDate',{id:current.jobId,date,baseRevision:current.revision,eventId:crypto.randomUUID()});
+            await s.store.sync();
+            const updated=await s.store.getJob(current.jobId);
+            if(!updated||updated.revision<receipt.revision||updated.operationDate!==date)throw Error('Bitte synchronisieren und Datum erneut prüfen.');
+            return updated;
+          }} : {}),
         scanSerial:()=>scanLabel(shell,s.view.signal), sync:()=>s.store.sync()
       });
     } catch {

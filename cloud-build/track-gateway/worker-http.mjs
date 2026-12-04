@@ -25,7 +25,10 @@ export function createWorkerHandler(execute){
     const origin=request.headers.get('origin');
     const response=(body,status)=>new Response(body,{status,headers});
     const path=new URL(request.url).pathname;
-    if(request.method==='GET'&&path==='/healthz')return response('ok',200);
+    if(request.method==='GET'&&path==='/healthz'){
+      headers.set('X-ZeroStock-Pilot-Features','date-correction-v1');
+      return response('ok',200);
+    }
     if(path!=='/track')return response(null,404);
     if(origin==='https://localhost'){
       headers.set('Access-Control-Allow-Origin',origin);

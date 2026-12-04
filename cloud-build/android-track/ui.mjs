@@ -1,7 +1,10 @@
+import {isImportedJob,isReadOnlyImportedJob} from './migration.mjs';
 import {datedJobKey,datedJobId,matchingDatedJob,operationDateAt,jobDate,formatOperationDate} from './job-date.mjs';
 import {startJob, stepsForMode, containerComplete, captureAllowed, galleryEntries, mayExport} from './workflow.mjs';
 import {canBookReturn, returnMovementId, returnTarget, matchesReturnMovement} from './return-stock.mjs';
 import {normalizeKT, warehouseLinks, suggestWarehouseContainers} from './model.mjs';
+import {plateCandidates} from './workbook.mjs';
+import {loggerView,loggerSummary,loggerDuration} from './logger-view.mjs';
 
 function element(tag, cls, text) {
   const item = document.createElement(tag);
@@ -32,9 +35,41 @@ export function mountTrack(root, context) {
   let live=true, busy=false, kt='', job=null, index=0, query='', selectedStep=null;
   let report=null, sourceFile=null;
   const fields=new Map();
-  const linkFields=new Map();
+  const linkFields=new Map(), reviewedLinks=new Map();
+  const exportReady=record=>isReadOnlyImportedJob(record)?mayExport(record):
+    Boolean(record?.containers?.length&&record.containers.every(c=>containerComplete(c,stepsForMode(record.mode))));
   const notice=element('p','note'); notice.setAttribute('role','status');
-  const screen=element('div'); root.replaceChildren(notice,screen);
+  const timerHeader=element('div','result');
+  const timerHeaderText=element('p','note');
+  const timerHeaderProgress=element('progress');timerHeaderProgress.max=1;
+  timerHeaderProgress.setAttribute('aria-label','Fortschritt des nächsten Loggers');
+  timerHeader.append(timerHeaderText,timerHeaderProgress);
+  timerHeader.hidden=true;
+  const screen=element('div'); root.replaceChildren(notice,timerHeader,screen);
+  let timers=[],timerRows=[];
+  function updateTimers(){
+    const now=Date.now(), summary=loggerSummary(timers,now);
+    timerHeader.hidden=!summary.next||!context.can('read');
+    if(!timerHeader.hidden){
+      const t=summary.next.timer;
+      timerHeaderText.textContent=summary.count+' Logger offen'+(summary.overdue?' · '+summary.overdue+' jetzt fällig':'')+
+        ' · '+(t.reference||t.kt)+' · '+summary.next.status.text;
+      timerHeaderProgress.value=summary.next.status.progress;
+    }
+    for(const {timer,status,progress,confirm} of timerRows){
+      const current=loggerView(timer,now);
+      status.textContent=[timer.reference||timer.kt,date(timer.dueAt),current.text].join(' · ');
+      progress.value=current.progress;
+      if(confirm)confirm.disabled=!context.can('write')||!['due','overdue'].includes(current.state);
+    }
+  }
+  async function reloadTimers(){
+    timers=await store.getTimers();valid();updateTimers();
+  }
+  const ticker=setInterval(updateTimers,1000);
+  const onVisible=()=>{if(document.visibilityState!=='hidden')updateTimers();};
+  document.addEventListener('visibilitychange',onVisible);
+
   function valid() {if(!live) throw Error('Sitzung beendet.');}
   async function approve(...permissions) {
     for(const p of permissions) {
@@ -57,13 +92,13 @@ export function mountTrack(root, context) {
     return b;
   }
   function page(title) {
-    valid(); const {outer,body}=panel(title);screen.replaceChildren(outer); return body;
+    valid(); const {outer,body}=panel(title);timerRows=[];screen.replaceChildren(outer); return body;
   }
   function actions(parent) {const row=element('div','actions');parent.append(row);return row;}
   function back(parent,action=overview) {button(actions(parent),'Zurück',action);}
   async function overview() {
     await approve('read');
-    const orders=await store.listOrders(); const jobs=await store.listJobs();
+    const orders=await store.listOrders(); const jobs=await store.listJobs();await reloadTimers();
     valid(); const body=page('KT-Aufträge');
     const search=field(body,'Auftrag, Referenz oder Container suchen',query,{type:'search'});
     const row=actions(body);
@@ -90,6 +125,7 @@ export function mountTrack(root, context) {
   async function openOrder(key) {
     await approve('read');
     const order=await store.getOrder(key); if(!order)throw Error('Auftrag nicht verfügbar.');
+    await reloadTimers();
     kt=order.kt;const body=page('Auftragsansicht · '+kt); back(body);
     const create=actions(body);
     button(create,'Lieferung hinzufügen',()=>setup('delivery',kt),{permit:'write'});
@@ -111,28 +147,54 @@ export function mountTrack(root, context) {
       button(body,[entry.container.number,entry.step].join(' · '),()=>preview(record,entry,()=>openOrder(kt)),{permit:'photos'});
     }
     body.append(element('h4','','Logger'));
-    for(const timer of order.timers||[]) {
-      note(body,[timer.reference||kt,date(timer.dueAt),timer.confirmedAt?'Bestätigt':'Offen'].join(' · '));
-      if(!timer.confirmedAt)button(body,'Logger-Start bestätigen',async()=>{
-        await approve('write'); await store.saveTimer({...timer,confirmedAt:Date.now()});await media.cancelLogger(timer);await openOrder(kt);
-      },{permit:'write',disabled:Date.now()<timer.dueAt});
-    }
+    for(const timer of order.timers||[])addTimerRow(body,timer,()=>openOrder(key));
+    updateTimers();
     body.append(element('h4','','Auftragshistorie'));
-    for(const e of order.history||[])note(body,[date(e.at||e.ts||e.createdAt),e.action||e.type||e.kind,e.reference||e.jobId].filter(Boolean).join(' · '));
+    for(const e of order.history||[]){
+      const correction=e.dateCorrection;
+      note(body,[date(e.at||e.ts||e.createdAt),correction?
+        'Datum: '+(formatOperationDate(correction.from)||'ohne Datum')+' → '+formatOperationDate(correction.to):
+        e.action||e.type||e.kind,e.reference||e.jobId].filter(Boolean).join(' · '));
+    }
+  }
+  function addTimerRow(body,timer,refresh){
+    const group=element('div','result'),status=element('p','note'),progress=element('progress');
+    progress.max=1;progress.setAttribute('aria-label','Logger-Fortschritt');
+    progress.hidden=!!timer.confirmedAt;
+    group.append(status,progress);
+    const confirm=timer.confirmedAt?null:button(group,'Logger-Start bestätigen',async()=>{
+      await approve('write');
+      const latest=(await store.getTimers(timer.kt)).find(t=>t.id===timer.id);
+      if(!latest||latest.confirmedAt)return refresh();
+      if(!['due','overdue'].includes(loggerView(latest).state))throw Error('Logger ist noch nicht fällig.');
+      await store.saveTimer({...latest,confirmedAt:Date.now()});
+      try{await media.cancelLogger(latest);}catch(e){
+        await refresh();notice.textContent='Logger bestätigt. Android-Erinnerung konnte nicht entfernt werden.';return;
+      }
+      await refresh();
+    },{permit:'write',disabled:true});
+    timerRows.push({timer,status,progress,confirm});body.append(group);
   }
   async function setup(mode,preset='') {
     await approve('write');const body=page(mode==='return'?'Retoure erfassen':'Lieferung erfassen');
     back(body,preset?()=>openOrder(preset):overview);
     const form=element('form','formgrid');body.append(form);
     const inputs={};
+    const stopped=mode==='return'?field(form,'Logger am Container gestoppt','',{type:'checkbox',required:'required'}):null;
+    let loggerStoppedAt=null;
+    const confirmFields=element('fieldset','formgrid');
+    confirmFields.disabled=!!stopped;form.append(confirmFields);
+    stopped?.addEventListener('change',()=>{
+      loggerStoppedAt=stopped.checked?Date.now():null;
+      confirmFields.disabled=!stopped.checked;
+    });
     for(const [name,text,value] of [
       ['kt','KT-Nummer',preset],['reference',mode==='return'?'Return Number':'Order Number',''],
       ['order','Order',''],['type','Containertyp',''],['additionalWork','Zusatzarbeiten',''],['quick','Quick','']
-    ]) inputs[name]=field(form,text,value,{required:'required'});
-    inputs.operationDate=field(form,mode==='return'?'Retourendatum':'Lieferdatum',operationDateAt(Date.now()),{type:'date',required:'required'});
-    const count=field(form,'Anzahl Container','1',{type:'number',required:'required',min:'1',max:'50',step:'1'});
-    const stopped=mode==='return'?field(form,'Logger am Container gestoppt','',{type:'checkbox',required:'required'}):null;
-    const submit=element('button','btn primary','Vorgang anlegen');submit.type='submit';form.append(submit);
+    ]) inputs[name]=field(confirmFields,text,value,{required:'required'});
+    inputs.operationDate=field(confirmFields,mode==='return'?'Retourendatum':'Lieferdatum',operationDateAt(Date.now()),{type:'date',required:'required'});
+    const count=field(confirmFields,'Anzahl Container','1',{type:'number',required:'required',min:'1',max:'50',step:'1'});
+    const submit=element('button','btn primary','Vorgang anlegen');submit.type='submit';confirmFields.append(submit);
     form.addEventListener('submit',e=>{e.preventDefault();void run(async()=>{
       await approve('write');
       const input=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value.trim()]));
@@ -145,7 +207,7 @@ export function mountTrack(root, context) {
       };
       const existing=await store.getJob(jobId)||matchingDatedJob(await store.listJobs(),key);
       if(existing)return openDuplicate(existing);
-      const newJob=startJob({...input,mode,count:count.valueAsNumber,loggerStoppedAt:stopped?.checked?Date.now():null},jobId,Date.now());
+      const newJob=startJob({...input,mode,count:count.valueAsNumber,loggerStoppedAt},jobId,Date.now());
       try{
         const saved=await store.saveJob(input.kt,newJob,{expectedRevision:0});await openJob(saved.jobId);
       }catch(e){
@@ -157,7 +219,7 @@ export function mountTrack(root, context) {
   }
   async function openJob(id, selectedIndex) {
     await approve('read');
-    const loaded=await store.getJob(id);
+    const loaded=await store.getJob(id);await reloadTimers();
     if(!loaded)throw Error('Vorgang nicht verfügbar.');
     job=loaded; kt=job.kt;
     index=Math.max(0,Math.min(selectedIndex ?? job.currentIndex ?? 0,job.containers.length-1));
@@ -165,8 +227,28 @@ export function mountTrack(root, context) {
     back(body,()=>openOrder(kt));
     const meta=job.mode==='delivery'?job.deliveryMeta:job.returnMeta;
     note(body,[kt,meta?.order,meta?.additionalWork,meta?.quick].filter(Boolean).join(' · '));
+    if(job.lastDateCorrection){
+      const c=job.lastDateCorrection;
+      note(body,'Datum korrigiert: '+(formatOperationDate(c.from)||'ohne Datum')+' → '+formatOperationDate(c.to)+' · '+date(c.at));
+    }
+    if(!isImportedJob(job) && context.canCorrectDate?.()){
+      button(body,'Datum korrigieren',async()=>{
+        await approve('write');
+        const current=job;
+        const area=page('Vorgangsdatum korrigieren');back(area,()=>openJob(current.jobId,index));
+        const fieldDate=field(area,current.mode==='return'?'Retourendatum':'Lieferdatum',jobDate(current),{type:'date',required:'required'});
+        note(area,'Die Korrektur wird protokolliert. Bereits gebuchte Lagereingänge bleiben unverändert.');
+        button(area,'Datum speichern',async()=>{
+          if(!fieldDate.value || !fieldDate.checkValidity())throw Error('Bitte ein gültiges Datum wählen.');
+          if(fieldDate.value===jobDate(current))return openJob(current.jobId,index);
+          await context.correctDate(current,fieldDate.value);
+          await openJob(current.jobId,index);
+          notice.textContent='Datum korrigiert. Keine neue Lagerbuchung.';
+        },{permit:'write',primary:true});
+      },{permit:'write'});
+    }
     const steps=stepsForMode(job.mode);
-    const legacy=Boolean(job.imported || job.legacySource || job.legacy || job.source==='migration');
+    const legacy=isReadOnlyImportedJob(job);
     const container=job.containers[index];
     if(container) {
       body.append(element('h4','','Container '+(index+1)+' von '+job.containers.length));
@@ -212,11 +294,19 @@ export function mountTrack(root, context) {
         disabled:i===index || (!legacy && i>index && job.containers.slice(index,i).some(c=>!containerComplete(c,steps)))
       });
     }
+    if(isImportedJob(job) && !legacy)note(body,'Importierter Entwurf: Dokumentation fortsetzen. Ein alter Vorgang wird nicht automatisch ins Lager gebucht.');
+    if(job.mode==='delivery')for(const timer of timers.filter(t=>t.jobId===id))addTimerRow(body,timer,()=>openJob(id,index));
+    updateTimers();
     const footer=actions(body);
-    if(context.can('photos') && (job.mode!=='delivery'||context.can('write')))button(footer,'XLSX und Fotos teilen',()=>exportRecord(job),
-      {permit:'export',disabled:!mayExport(job),primary:true});
-    if(context.can('photos') && (job.mode!=='delivery'||context.can('write')))button(footer,'Fotos per E-Mail teilen',()=>exportRecord(job,{includeWorkbook:false}),
-      {permit:'export',disabled:!mayExport(job)||!galleryEntries(job).length});
+    const archived=isReadOnlyImportedJob(job);
+    const canShare=context.can('photos') && (job.mode!=='delivery'||archived||context.can('write'));
+    if(canShare)button(footer,'XLSX und Fotos teilen',()=>exportRecord(job),
+      {permit:'export',disabled:!exportReady(job),primary:true});
+    if(canShare)button(footer,'Fotos per E-Mail teilen',()=>exportRecord(job,{includeWorkbook:false}),
+      {permit:'export',disabled:!exportReady(job)||!galleryEntries(job).length});
+    if(canShare)button(footer,'ZIP-Archiv teilen',()=>exportRecord(job,{asArchive:true}),
+      {permit:'export',disabled:!exportReady(job)||!galleryEntries(job).length});
+
   }
 
   function editLabel(body,container){
@@ -261,8 +351,32 @@ export function mountTrack(root, context) {
       Object.assign(changed.containers[index],{type:typed,number,cartonId:match?.id || target?.id || null});
       await saveAndOpen(changed);
     };
-    button(row,'Etikett scannen',async()=>{await approve('write');const value=await context.scanSerial();valid();if(value)serial.value=value;});
-    button(row,'Schild per OCR lesen',async()=>{await approve('photos','write');const value=await media.recognizePlate();valid();if(value)serial.value=value;else notice.textContent='Kein eindeutiges Etikett erkannt. Nummer prüfen und eingeben.';},{permit:'photos'});
+    const ocrSuggestions=element('div','actions');row.append(ocrSuggestions);
+    button(row,'Etikett scannen',async()=>{await approve('write');ocrSuggestions.replaceChildren();const value=await context.scanSerial();valid();if(value)serial.value=value;});
+    button(row,'Schild per OCR lesen',async()=>{
+      await approve('photos','write');ocrSuggestions.replaceChildren();
+      const text=await media.recognizePlate();valid();
+      const inventory=context.getCartons().flatMap(article=>Object.values(article.containerUnits||{}).map(unit=>unit.number));
+      const candidates=plateCandidates(text,[...new Set([serial.value,...inventory])]);
+      if(!candidates.length||candidates.length>20){
+        notice.textContent='Kein eindeutiges Etikett erkannt. Kamera näher ans Schild halten oder Seriennummer manuell eingeben.';return;
+      }
+      if(candidates.length===1){
+        serial.value=candidates[0];
+        notice.textContent='Etikett erkannt. Seriennummer vor dem Übernehmen prüfen.';return;
+      }
+      notice.textContent='Mehrere Nummern erkannt. Bitte passende Seriennummer auswählen oder eingeben.';
+      const selection=element('select');
+      selection.setAttribute('aria-label','Erkannte Seriennummer auswählen');
+      const none=element('option','','Erkannte Nummer wählen');none.value='';selection.append(none);
+      for(const value of candidates){const option=element('option','',value);option.value=value;selection.append(option);}
+      ocrSuggestions.append(selection);
+      button(ocrSuggestions,'Erkannte Nummer einsetzen',async()=>{
+        await approve('write');
+        if(!candidates.includes(selection.value))throw Error('Zuerst eine erkannte Nummer auswählen.');
+        serial.value=selection.value;ocrSuggestions.replaceChildren();
+      });
+    },{permit:'photos'});
     button(row,'Etikett übernehmen',()=>save());
   }
 
@@ -294,7 +408,7 @@ export function mountTrack(root, context) {
     img.style.maxWidth='100%';img.src=url;body.append(img);
     note(body,date(entry.photo.capturedAt));
     const steps=stepsForMode(record.mode), i=steps.findIndex(s=>s.id===entry.step);
-    const legacy=Boolean(record.imported||record.legacySource||record.legacy||record.source==='migration');
+    const legacy=isReadOnlyImportedJob(record);
     if(!legacy && i>=0 && captureAllowed(entry.container,steps,i) && context.can('write')){
       button(actions(body),'Foto entfernen',async()=>{
         await approve('photos','write');
@@ -306,11 +420,14 @@ export function mountTrack(root, context) {
   }
   async function exportRecord(record,options){
     await approve('export','photos');
-    if(!mayExport(record))throw Error('Vorgang zuerst vollständig dokumentieren.');
-    if(record.mode==='delivery')await approve('write');
+    if(!exportReady(record))throw Error('Vorgang zuerst vollständig dokumentieren.');
+    const archived=isReadOnlyImportedJob(record);
+    const startsLogger=record.mode==='delivery'&&!archived;
+    if(startsLogger)await approve('write');
     await media.exportJob(record,options);
     valid();
-    if(record.mode==='delivery'){
+    let warning='';
+    if(startsLogger){
       await approve('write');
       const changed=structuredClone(record);
       const meta=changed.deliveryMeta??={};
@@ -319,42 +436,51 @@ export function mountTrack(root, context) {
       const started=meta.loggerTimerStartedAt||Date.now();
       const existing=timers.find(timer=>timer.id===id||timer.jobId===record.jobId);
       const timer=existing||{id,jobId:record.jobId,kt:record.kt,reference:record.reference,
-        createdAt:started,dueAt:meta.loggerDueAt||started+30*60*1000,confirmedAt:null};
+        createdAt:started,dueAt:meta.loggerDueAt||started+loggerDuration,confirmedAt:null};
       Object.assign(meta,{loggerReminderId:timer.id,loggerTimerStartedAt:timer.createdAt,loggerDueAt:timer.dueAt});
       const result=await store.completeExport(changed,timer);
-      if(!result.timer.confirmedAt)await media.scheduleLogger(result.timer);
+      if(!result.timer.confirmedAt&&result.timer.dueAt>Date.now()){
+        try{await media.scheduleLogger(result.timer);}
+        catch(e){warning=' · Android-Benachrichtigung nicht eingerichtet; Countdown läuft in der App.';}
+      }
     }
-    await openJob(record.jobId,index);notice.textContent='Dateien zum Teilen bereitgestellt.';
+    await openJob(record.jobId,index);notice.textContent='Dateien zum Teilen bereitgestellt.'+warning;
   }
   async function importPage(){
     await approve('import');
     const body=page('Backup importieren');back(body);
     const input=field(body,'Container-Track-Backup auswählen','',{type:'file',accept:'.ctbackup'});
-    input.onchange=()=>{sourceFile=input.files[0];report=null;linkFields.clear();details.replaceChildren();};
+    input.onchange=()=>{sourceFile=input.files[0];report=null;linkFields.clear();reviewedLinks.clear();details.replaceChildren();};
     const details=element('div');body.append(details);
     button(body,'Testmigration prüfen',async()=>{
       await approve('import');
       if(!sourceFile)throw Error('Zuerst eine Backup-Datei auswählen.');
       report=null;
-      const links=Object.fromEntries([...linkFields].map(([id,input])=>[id,input.value.trim()]));
+      for(const [id,input] of linkFields){
+        const value=input.value.trim();
+        if(value)reviewedLinks.set(id,value);else reviewedLinks.delete(id);
+      }
+      const links=Object.fromEntries(reviewedLinks);
       const prepared=await migration.prepareImport(sourceFile,{store,media,uid:context.user.uid,links});valid();
       report=prepared;details.replaceChildren();linkFields.clear();
       const summary=prepared.report;
       note(details,[summary.jobs+' Vorgänge',summary.photos+' Fotos',summary.timers+' Timer',
         summary.inserted+' neu',summary.duplicates+' Duplikate',summary.conflicts+' Konflikte'].join(' · '));
+      note(details,summary.resumable+' fortsetzbar · '+summary.archived+' im Archiv');
+      if(summary.unmapped?.length)note(details,'KT-Nummern anhand des echten Auftrags prüfen. Eine Return Number ist keine KT-Nummer.');
       for(const r of summary.unmapped||[]){
-        const input=field(details,'KT zu '+r.reference,links[r.id]||'');
+        const input=field(details,(r.kind==='timer'?'KT zur Logger-Erinnerung ':'KT zum Vorgang ')+(r.reference||r.id),links[r.id]||'',{placeholder:'KT-Nummer'});
         linkFields.set(r.id,input);input.addEventListener('input',()=>{report=null;});
       }
       if(summary.canCommit)button(details,'Geprüftes Backup importieren',async()=>{
         await approve('import');
         if(report!==prepared)throw Error('Datei und Zuordnungen erneut prüfen.');
         const result=await prepared.commit();
-        report=null;sourceFile=null;linkFields.clear();await overview();
+        report=null;sourceFile=null;linkFields.clear();reviewedLinks.clear();await overview();
         notice.textContent='Import abgeschlossen · '+(result?.inserted??summary.inserted)+' neu · '+(result?.duplicates??summary.duplicates)+' Duplikate.';
       },{permit:'import',primary:true});
     },{permit:'import'});
   }
   void run(overview);
-  return ()=>{live=false;sourceFile=null;report=null;linkFields.clear();root.replaceChildren();root.removeAttribute('aria-busy');};
+  return ()=>{live=false;clearInterval(ticker);document.removeEventListener('visibilitychange',onVisible);sourceFile=null;report=null;linkFields.clear();root.replaceChildren();root.removeAttribute('aria-busy');};
 }

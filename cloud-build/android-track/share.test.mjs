@@ -68,3 +68,25 @@ test('equal serial labels on different containers retain separate attachments',a
   assert.equal(new Set(calls.shares[0].files).size,2);
   assert(calls.writes[1].path.endsWith('/02-0003-01.jpg'));
 });
+
+test('ZIP export sends a single archive attachment through Android Share',async()=>{
+  const {calls,media}=setup();
+  await media.exportJob(job,{asArchive:true});
+  assert.equal(calls.shares.length,1);
+  assert.equal(calls.shares[0].files.length,1);
+  assert.equal(calls.shares[0].dialogTitle,'ZIP-Archiv teilen');
+  assert(calls.writes[0].path.endsWith('/KT0007.zip'));
+  const archive=Buffer.from(calls.writes[0].data,'base64');
+  assert.deepEqual([...archive.subarray(0,4)],[80,75,3,4]);
+  assert(archive.includes(Buffer.from('KT0007/0003/01.jpg')));
+  assert(archive.includes(Buffer.from('KT0007/KT0007.xlsx')));
+});
+
+test('photos with a top-level synced content hash resolve only inside the signed-in user folder',async()=>{
+  const calls=[];
+  const {media}=setup();
+  globalThis.shareTest.readFile=async req=>{calls.push(req.path);return {data:Buffer.from('jpg').toString('base64')};};
+  const photo={type:'image/jpeg',contentHash:'a'.repeat(64)};
+  await media.exportJob({...job,containers:[{number:'0003',photos:{content:photo}}]},{includeWorkbook:false});
+  assert.deepEqual(calls,['container-track/test/photos/'+'a'.repeat(64)+'.jpg']);
+});
