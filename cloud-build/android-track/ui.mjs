@@ -1,3 +1,4 @@
+import {datedJobKey,datedJobId,matchingDatedJob,operationDateAt,jobDate,formatOperationDate} from './job-date.mjs';
 import {startJob, stepsForMode, containerComplete, captureAllowed, galleryEntries, mayExport} from './workflow.mjs';
 import {canBookReturn, returnMovementId, returnTarget, matchesReturnMovement} from './return-stock.mjs';
 import {normalizeKT, warehouseLinks, suggestWarehouseContainers} from './model.mjs';
@@ -23,7 +24,7 @@ function field(parent, title, value='', opts={}) {
 }
 function note(parent,text) {parent.append(element('p','note',text));}
 function date(value) {return value?new Date(value).toLocaleString('de-CH'):'–';}
-function label(job) {return (job.mode==='return'?'Retoure':'Lieferung')+' · '+job.reference;}
+function label(job) {return (job.mode==='return'?'Retoure':'Lieferung')+' · '+job.reference+(jobDate(job)?' · '+formatOperationDate(jobDate(job)):'');}
 function message(err) {return err?.message || 'Vorgang konnte nicht abgeschlossen werden.';}
 
 export function mountTrack(root, context) {
@@ -77,7 +78,7 @@ export function mountTrack(root, context) {
       for(const entry of orders) {
         const key=entry.kt;
         const related=jobs.filter(j=>j.kt===key);
-        const values=[key,...related.flatMap(j=>[j.reference,j.deliveryMeta?.order,j.returnMeta?.order,j.deliveryMeta?.zrh,
+        const values=[key,...related.flatMap(j=>[j.reference,jobDate(j),formatOperationDate(jobDate(j)),j.deliveryMeta?.order,j.returnMeta?.order,j.deliveryMeta?.zrh,
           ...(j.containers||[]).flatMap(c=>[c.number,c.type])])];
         if (!values.some(v=>String(v??'').toLocaleLowerCase().includes(term))) continue;
         button(results,key+' · '+related.length+' Vorgänge',()=>openOrder(key));
@@ -128,6 +129,7 @@ export function mountTrack(root, context) {
       ['kt','KT-Nummer',preset],['reference',mode==='return'?'Return Number':'Order Number',''],
       ['order','Order',''],['type','Containertyp',''],['additionalWork','Zusatzarbeiten',''],['quick','Quick','']
     ]) inputs[name]=field(form,text,value,{required:'required'});
+    inputs.operationDate=field(form,mode==='return'?'Retourendatum':'Lieferdatum',operationDateAt(Date.now()),{type:'date',required:'required'});
     const count=field(form,'Anzahl Container','1',{type:'number',required:'required',min:'1',max:'50',step:'1'});
     const stopped=mode==='return'?field(form,'Logger am Container gestoppt','',{type:'checkbox',required:'required'}):null;
     const submit=element('button','btn primary','Vorgang anlegen');submit.type='submit';form.append(submit);
@@ -135,8 +137,22 @@ export function mountTrack(root, context) {
       await approve('write');
       const input=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value.trim()]));
       input.kt=normalizeKT(input.kt);
-      const newJob=startJob({...input,mode,count:count.valueAsNumber,loggerStoppedAt:stopped?.checked?Date.now():null},crypto.randomUUID(),Date.now());
-      const saved=await store.saveJob(input.kt,newJob);await openJob(saved.jobId);
+      const key=datedJobKey(input.kt,mode,input.operationDate,input.reference);
+      const jobId=await datedJobId(key);
+      const openDuplicate=async existing=>{
+        await openJob(existing.jobId);
+        notice.textContent='Diesen Vorgang gibt es bereits. Vorhandenen Vorgang geöffnet.';
+      };
+      const existing=await store.getJob(jobId)||matchingDatedJob(await store.listJobs(),key);
+      if(existing)return openDuplicate(existing);
+      const newJob=startJob({...input,mode,count:count.valueAsNumber,loggerStoppedAt:stopped?.checked?Date.now():null},jobId,Date.now());
+      try{
+        const saved=await store.saveJob(input.kt,newJob,{expectedRevision:0});await openJob(saved.jobId);
+      }catch(e){
+        const duplicate=await store.getJob(jobId);
+        if(!duplicate)throw e;
+        await openDuplicate(duplicate);
+      }
     });});
   }
   async function openJob(id, selectedIndex) {

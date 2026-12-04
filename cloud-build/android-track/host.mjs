@@ -1,3 +1,4 @@
+import {formatOperationDate} from './job-date.mjs';
 import {canBookReturn, returnMovementId, returnTarget} from './return-stock.mjs';
 import { mountTrack } from './ui.mjs';
 import { createTrackStore } from './store.mjs';
@@ -61,9 +62,9 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
     if(!entries.length)return;
     const title=document.createElement('p');title.className='note';title.textContent='Container Track · '+order.kt;
     planStatus.append(title);
-    for(const {number,type,mode,completed} of entries){
+    for(const {number,type,mode,completed,operationDate} of entries){
       const row=document.createElement('p');row.className='note';
-      row.textContent=[number,type,mode==='return'?'Retoure':'Lieferung',completed?'Dokumentiert':'In Arbeit'].filter(Boolean).join(' · ');
+      row.textContent=[number,type,mode==='return'?'Retoure':'Lieferung',completed?'Dokumentiert':'In Arbeit',formatOperationDate(operationDate)].filter(Boolean).join(' · ');
       planStatus.append(row);
     }
     planStatus.hidden=false;

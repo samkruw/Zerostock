@@ -52,7 +52,7 @@ Produktionsregeln, Signierschlüssel oder API-Dienstkonten in der Testumgebung.
    auf `containerTrack` bleibt für Clients gesperrt.
 3. Die öffentliche Firebase-Webkonfiguration inkl. `databaseURL` separat als
    JSON speichern. Sie ist **kein** Dienstkontoschlüssel. Quelle wiederherstellen:
-   `node cloud-build/restore-source.mjs /absolute/new/pilot-src 6.0.0-beta.2`.
+   `node cloud-build/restore-source.mjs /absolute/new/pilot-src 6.0.0-beta.3`.
    Im wiederhergestellten Verzeichnis Node-Abhängigkeiten installieren und
    `npm run web:build` ausführen.
 4. Pilot für das eigene Projekt stagen:
@@ -130,3 +130,5 @@ KT-Nummer. Ein aktiver, eindeutig zugeordneter Containerartikel und eine
 Online-Verbindung sind erforderlich. Ein bereits im Lager stehender Container
 wird nicht nochmals gezählt. Wiederholte Übermittlung derselben Retoure
 verwendet dieselbe Bewegungskennung. Importierte Altdaten werden nicht gebucht.
+
+Neue Lieferungen und Retouren haben ein Vorgangsdatum. Für neue Vorgänge ist die Kombination aus KT, Vorgangsart, Datum und Referenz eindeutig. Der gleiche Vorgang auf einem zweiten Gerät benutzt dieselbe Kennung; abweichende Offline-Eingaben werden als Konflikt behandelt. Die 360°-Ansicht verknüpft neben der KT-Referenz nur bekannte Paare aus Lagerartikel und Seriennummer.

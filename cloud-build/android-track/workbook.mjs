@@ -1,3 +1,4 @@
+import {formatOperationDate,jobDate} from './job-date.mjs';
 import { makeZip } from './zip.mjs';
 
 const utf8 = new TextEncoder();
@@ -15,7 +16,7 @@ export function createWorkbook(job) {
   const delivery = job.mode === 'delivery';
   const meta = (delivery ? job.deliveryMeta : job.returnMeta) ?? {};
   const containers = job.containers ?? [];
-  const values = [new Date(job.createdAt ?? Date.now()).toLocaleDateString('de-CH'), delivery ? 'OUT' : 'IN',
+  const values = [formatOperationDate(jobDate(job)), delivery ? 'OUT' : 'IN',
     job.kt ?? (delivery ? meta.zrh : job.reference), meta.order, containers.length,
     meta.additionalWork, containers.map(c=>c.number).join(', '), meta.quick];
   const headings = ['Datum','In/Out','KT','Order','Quantity','additional Work','Container Number','Quick'];

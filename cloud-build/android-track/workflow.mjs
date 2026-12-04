@@ -1,3 +1,5 @@
+import {datedJobKey} from './job-date.mjs';
+
 // Photo definitions and initial container shape from samkruw/ContainerTrack ce930e8.
 export const DELIVERY_STEPS = [
   {id:"empty", label:"Leerer Innenraum", hint:"Gesamtansicht des leeren Containers.", code:"01"},
@@ -15,15 +17,16 @@ export function stepsForMode(mode) {
 }
 export function newBlankContainer() { return {number:'',photos:{},completedAt:null}; }
 export function startJob(input, jobId, now) {
-  const {mode,kt,reference,order,type,additionalWork,quick,count,loggerStoppedAt} = input;
+  const {mode,kt,reference,order,type,additionalWork,quick,count,loggerStoppedAt,operationDate} = input;
   if (!['delivery','return'].includes(mode) || ![kt,reference,order,type,additionalWork,quick].every(v=>typeof v==='string' && v.trim())) {
     throw Error('Bitte KT, Referenz, Order, Containertyp, Zusatzarbeiten und Quick ausfüllen.');
   }
   if (!Number.isSafeInteger(count) || count < 1 || count > 50) throw Error('1 bis 50 Container erfassen.');
   if (mode === 'return' && !loggerStoppedAt) throw Error('Bitte zuerst bestätigen, dass der Logger gestoppt wurde.');
+  if(operationDate!==undefined)datedJobKey(kt,mode,operationDate,reference);
   const meta = {order,additionalWork,quick};
   return {
-    jobId, kt, reference, mode, containerCount:count, currentIndex:0,
+    jobId, kt, reference, mode, ...(operationDate ? {operationDate} : {}), containerCount:count, currentIndex:0,
     containers:Array.from({length:count},()=>({...newBlankContainer(),type})),
     createdAt:now, updatedAt:now,
     deliveryMeta:mode==='delivery'?{...meta,zrh:kt,loggerReminderId:null,loggerTimerStartedAt:null,loggerDueAt:null}:{},

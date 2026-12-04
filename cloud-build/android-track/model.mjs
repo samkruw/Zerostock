@@ -14,12 +14,21 @@ export function matchesKT(reference, kt) {
 export function warehouseLinks(kt, {movements = [], cartons = []}, jobs = []) {
   const related = movements.filter(move => matchesKT(move.reference, kt));
   const movedArticles = new Set(related.map(move => move.cartonId));
-  const serials = new Set(jobs.flatMap(job => (job.containers || []).map(c => c.number)).filter(Boolean));
-  for (const move of related) for (const number of move.serialNumbers || []) serials.add(number);
+  const linkedUnits=new Map();
+  const link=(id,number)=>{
+    if(!id || typeof number!=='string' || !number)return;
+    if(!linkedUnits.has(id))linkedUnits.set(id,new Set());
+    linkedUnits.get(id).add(number);
+  };
+  for(const job of jobs){
+    if(!matchesKT(job.kt,kt))continue;
+    for(const c of job.containers || [])link(c.cartonId,c.number);
+  }
+  for(const move of related)for(const number of move.serialNumbers || [])link(move.cartonId,number);
   const units = [];
   for (const carton of cartons) {
     for (const unit of Object.values(carton.containerUnits || {})) {
-      if (matchesKT(unit.reference, kt) || serials.has(unit.number)) {
+      if (matchesKT(unit.reference, kt) || linkedUnits.get(carton.id)?.has(unit.number)) {
         units.push({...unit, cartonId: carton.id, article: carton.article, type: carton.name});
         movedArticles.add(carton.id);
       }
@@ -60,7 +69,7 @@ export function trackOrderStatuses(kt, jobs = []) {
     if (!matchesKT(job.kt,kt) || !['delivery','return'].includes(job.mode)) continue;
     for (const container of job.containers || []) {
       if (typeof container?.number !== 'string' || !container.number) continue;
-      result.push({number:container.number,type:container.type,mode:job.mode,completed:Boolean(container.completedAt)});
+      result.push({number:container.number,type:container.type,mode:job.mode,completed:Boolean(container.completedAt),...(job.operationDate?{operationDate:job.operationDate}:{})});
     }
   }
   return result;
