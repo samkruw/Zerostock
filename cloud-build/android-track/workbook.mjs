@@ -19,7 +19,7 @@ export function createWorkbook(job) {
   const values = [formatOperationDate(jobDate(job)), delivery ? 'OUT' : 'IN',
     job.kt ?? (delivery ? meta.zrh : job.reference), meta.order, containers.length,
     containers.map(c=>c.number).join(', ')];
-  const headings = ['Datum','In/Out','KT','Kunde','Anzahl','Seriennummern'];
+  const headings = ['Datum','In/Out','Order','Kunde','Anzahl','Seriennummern'];
   const rows = [headings,values].map((row,i) => '<row r="'+(i+1)+'">'+row.map((value,j) => {
     const ref = String.fromCharCode(65+j)+(i+1);
     if (typeof value === 'number') return '<c r="'+ref+'"><v>'+value+'</v></c>';

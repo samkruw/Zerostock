@@ -8,7 +8,7 @@ const part=value=>encodeURIComponent(String(value)).replaceAll('.','%2E').replac
 const two=value=>String(value).padStart(2,'0');
 
 export async function createJobArchive(job,readPhoto,{byteLimit=defaultByteLimit}={}){
-  const kt=normalizeKT(job.kt),entries=galleryEntries(job);
+  const kt=part(normalizeKT(job.kt)),entries=galleryEntries(job);
   if(!entries.length)throw Error('Keine Fotos für das ZIP-Archiv vorhanden.');
   const files=[];
   let bytes=0;

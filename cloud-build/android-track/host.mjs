@@ -5,7 +5,7 @@ import { createTrackStore } from './store.mjs';
 import { createMedia } from './media.mjs';
 import * as migration from './migration.mjs';
 import { createGatewayClient } from './gateway-client.mjs';
-import { trackOrderStatuses } from './model.mjs';
+import { trackOrderStatuses,canNormalizeOrder,isLegacyOrder,normalizeKT } from './model.mjs';
 import { attachGrantEditor } from './grant-editor.mjs';
 
 function scanLabel(shell, signal) {
@@ -54,7 +54,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
     if (s !== session) return;
     clearPlanStatus();
     const ref=planRef.value.trim();
-    if (!s?.can('read') || !/^KT[\s-]*\d+$/i.test(ref)) return;
+    if (!s?.can('read') || !canNormalizeOrder(ref)) return;
     const revision=statusRevision;
     const order=await s.store.getOrder(ref);
     if (revision!==statusRevision || !s.can('read') || planRef.value.trim()!==ref) return;
@@ -133,7 +133,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
     s.view = new AbortController();
     try {
       s.cleanup = mountTrack(root, {
-        user:s.user, can:s.can, approve:s.approve, store:s.store, media:s.media, migration,
+        user:s.user, supportsFreeOrder:()=>s.grant?.features?.freeOrder===true, can:s.can, approve:s.approve, store:s.store, media:s.media, migration,
         getCartons:()=>s.can('read') ? shell.state().cartons : [],
         getMovements:()=>s.can('read') ? shell.state().movements : [],
         ...(config.pilotProjectId && shell.bookReturn ? {bookReturn:async(job,index)=>{
@@ -238,7 +238,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
     const s=session;
     const kt=planRef.value.trim();
     await showPlanStatus(s).catch(()=>{});
-    if (!s?.can('write') || !/^KT[\s-]*\d+$/i.test(kt) || !document.getElementById('planInstruction').value) return;
+    if (!s?.can('write') || !canNormalizeOrder(kt) || (!isLegacyOrder(normalizeKT(kt))&&s.grant?.features?.freeOrder!==true) || !document.getElementById('planInstruction').value) return;
     const quantity=Number(document.getElementById('planQty').value);
     if (!Number.isSafeInteger(quantity) || quantity < 1) return;
     try { await s.approve('write'); await s.store.ensureOrder(kt,{source:'warehouse'}); }

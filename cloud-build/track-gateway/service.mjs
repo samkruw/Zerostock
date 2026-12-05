@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {grants,validateGrants,validId,requestHash,checkAttestation,fail} from './policy.mjs';
-import {normalizeKT,stableJSON,portableRecord} from '../android-track/model.mjs';
+import {normalizeKT,isLegacyOrder,stableJSON,portableRecord} from '../android-track/model.mjs';
 
 import {datedJobKey,jobDate,validOperationDate} from '../android-track/job-date.mjs';
 
@@ -17,7 +17,8 @@ function checkedBody(command){
   if(!Object.hasOwn(keys,kind))fail(400,'Unbekannte Datensatzart.');
   if(typeof id!=='string'||!id.trim()||id.length>180||/[\u0000-\u001f]/.test(id))fail(400,'Ungültige Kennung.');
   validId(eventId);
-  if(normalizeKT(kt)!==kt||!Number.isSafeInteger(baseRevision)||baseRevision<0||
+  let canonical;try{canonical=normalizeKT(kt);}catch{fail(400,'Ungültige Order.');}
+  if(canonical!==kt||!Number.isSafeInteger(baseRevision)||baseRevision<0||
     !Number.isSafeInteger(at)||at<0)fail(400,'Ungültige Datensatzversion.');
   const body=object(command.body);
   if(body.kt!==kt||body[keys[kind]]!==id||Object.hasOwn(body,'revision'))fail(400,'Widersprüchlicher Datensatz.');
@@ -112,7 +113,7 @@ export function createTrackService({verifyIdToken,decodeIntegrity,verifyDevice,r
       if(!state.nonces[nonceKey]&&Object.keys(state.nonces).length>=10000)fail(429,'Zu viele Anfragen.');
       state.nonces[nonceKey]={expiresAt:time+120000,owner:executionId};
       const {action,input}=envelope;
-      if(action==='authorize')return {uid,permissions:rights,issuedAt:time,expiresAt:time+lease,features:{dateCorrection:true}};
+      if(action==='authorize')return {uid,permissions:rights,issuedAt:time,expiresAt:time+lease,features:{dateCorrection:true,freeOrder:true}};
       if(action==='getGrants')return state.grants[target]||Object.fromEntries(Object.keys(rights).map(key=>[key,false]));
       if(action==='setGrants'){
         state.grants[target]=validateGrants(input.permissions);
@@ -120,8 +121,9 @@ export function createTrackService({verifyIdToken,decodeIntegrity,verifyDevice,r
       }
       if(action==='list'){
         const records=page(state.records,input.recordsAfter),events=page(state.events,input.eventsAfter);
-        return {records:records.values.map(record=>readable(record,rights)),
-          events:events.values.map(event=>({historyId:event.historyId,actorUid:event.uid,eventId:event.eventId,kind:event.kind,id:event.id,kt:event.kt,at:event.at,revision:event.revision,...(event.dateCorrection?{dateCorrection:event.dateCorrection}:{}),body:readable(event,rights).body})),
+        const visible=values=>input.freeOrder===true?values:values.filter(entry=>isLegacyOrder(entry.kt));
+        return {records:visible(records.values).map(record=>readable(record,rights)),
+          events:visible(events.values).map(event=>({historyId:event.historyId,actorUid:event.uid,eventId:event.eventId,kind:event.kind,id:event.id,kt:event.kt,at:event.at,revision:event.revision,...(event.dateCorrection?{dateCorrection:event.dateCorrection}:{}),body:readable(event,rights).body})),
           recordsAfter:records.next,eventsAfter:events.next};
       }
       if(action==='correctJobDate'){

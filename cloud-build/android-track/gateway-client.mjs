@@ -139,7 +139,7 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotPr
     const result={records:[],events:[]};
     let recordsAfter,eventsAfter;
     do{
-      const page=await request('list',{recordsAfter,eventsAfter});
+      const page=await request('list',{recordsAfter,eventsAfter,freeOrder:true});
       if(!Array.isArray(page.records)||!Array.isArray(page.events))throw denied('Ungültige Serverantwort.');
       result.records.push(...page.records);result.events.push(...page.events);
       if((page.recordsAfter && page.recordsAfter===recordsAfter)||(page.eventsAfter && page.eventsAfter===eventsAfter))throw denied('Ungültige Seitenauswahl.');

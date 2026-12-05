@@ -1211,7 +1211,7 @@ async function bookTrackReturn(spec,uid){
   const assertActor=()=>{if(!actor())throw Error('Online-Lagerbuchung nicht verfügbar.');};
   assertActor();
   if(!/^[-0-9A-Z_a-z]{8}-ct-[0-9a-f-]{36}-(?:[0-9]|[1-4][0-9])$/.test(spec.id) ||
-     !/^KT[0-9]+$/.test(spec.kt) || !spec.cartonId || /[.#$\[\]\/]/.test(spec.cartonId))throw Error('Ungültige Retourenbuchung.');
+     !(typeof spec.kt==='string'&&spec.kt.length<=80&&/[\p{L}\p{N}]/u.test(spec.kt)&&/^[\p{L}\p{M}\p{N} ._\/-]+$/u.test(spec.kt)) || !spec.cartonId || /[.#$\[\]\/]/.test(spec.cartonId))throw Error('Ungültige Retourenbuchung.');
   const matches=m=>m?.cartonId===spec.cartonId&&m.type==='in'&&m.qty===1&&m.reference===spec.kt&&
     sameSerials(m.serialNumbers,[spec.number]);
   const receipt=await F.get(F.ref(db,'movements/'+spec.id));

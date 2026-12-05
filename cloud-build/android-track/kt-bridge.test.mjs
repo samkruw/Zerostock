@@ -25,3 +25,12 @@ test('ZeroStock receives only matching KT metadata, not photos or other orders',
    {number:'0003',type:'A',mode:'delivery',completed:false}
  ]);
 });
+
+test('free Order joins only the exact warehouse reference while old KT aliases still match',()=>{
+ assert.equal(model.normalizeKT('  ab-02/004  '),'AB-02/004');
+ assert.equal(model.normalizeKT('00235'),'KT00235');
+ assert.equal(model.normalizeKT('KT-00235'),'KT00235');
+ assert.throws(()=>model.normalizeKT('AB\n004'),/gültige Order/);
+ const moves=[{reference:'ab-02/004',cartonId:'a'},{reference:'AB-02/4',cartonId:'b'}];
+ assert.deepEqual(model.warehouseLinks('AB-02/004',{movements:moves}).movements,[moves[0]]);
+});

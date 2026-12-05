@@ -26,7 +26,7 @@ export function createWorkerHandler(execute){
     const response=(body,status)=>new Response(body,{status,headers});
     const path=new URL(request.url).pathname;
     if(request.method==='GET'&&path==='/healthz'){
-      headers.set('X-ZeroStock-Pilot-Features','date-correction-v1');
+      headers.set('X-ZeroStock-Pilot-Features','date-correction-v1,free-order-v1');
       return response('ok',200);
     }
     if(path!=='/track')return response(null,404);

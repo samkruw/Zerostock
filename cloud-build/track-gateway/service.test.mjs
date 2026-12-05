@@ -174,3 +174,21 @@ test('pilot date corrections are atomic, journalled, protect both dates and do n
   await assert.rejects(t.call('a','sync',{...original,body:stale,baseRevision:2,eventId:'avoid-date-action'}),{status:409});
   assert.equal((await t.call('a','authorize')).features.dateCorrection,true);
 });
+
+test('free orders sync only to aware clients while existing KT keys remain unchanged',async()=>{
+  const t=setup(), id='ORD-AB/005';
+  assert.equal((await t.call('a','authorize')).features.freeOrder,true);
+  await t.call('a','sync',order());
+  assert.deepEqual(await t.call('a','sync',order(id)),{revision:1});
+  const freeJob=job({kt:id});
+  freeJob.body.kt=id;
+  await t.call('a','sync',freeJob);
+  const old=await t.call('b','list');
+  assert.deepEqual(old.records.map(r=>r.kt),['KT0007']);
+  assert(old.events.every(e=>e.kt==='KT0007'));
+  const current=await t.call('b','list',{freeOrder:true});
+  assert.equal(current.records.find(r=>r.kind==='job').body.kt,id);
+  assert(current.records.some(r=>r.kt==='KT0007'));
+  await assert.rejects(t.call('a','sync',order('ord-ab/005')),{status:400});
+  await assert.rejects(t.call('a','sync',order('BAD\nORDER')),{status:400});
+});

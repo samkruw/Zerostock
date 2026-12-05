@@ -1,10 +1,15 @@
-// KT identifiers and physical serial numbers must survive round-trips as text.
+// Legacy KT keys are stable; other order references do not receive a KT prefix.
+export const isLegacyOrder=value=>typeof value==='string'&&/^KT[0-9]{1,60}$/.test(value);
 export function normalizeKT(value) {
-  if (typeof value !== 'string') throw new TypeError('KT-Nummer als Text eingeben.');
-  const match = /^(?:KT[\s-]*)?([0-9]{1,60})$/i.exec(value.trim());
-  if (!match) throw new Error('KT-Nummer mit Ziffern eingeben.');
-  return 'KT' + match[1];
+  if(typeof value!=='string'||/[\p{Cc}\p{Cf}]/u.test(value))throw Error('Bitte eine gültige Order eingeben.');
+  const text=value.trim().normalize('NFC').replace(/ +/g,' ').toUpperCase().normalize('NFC');
+  const legacy=/^(?:KT[ -]*)?([0-9]{1,60})$/.exec(text);
+  if(legacy)return 'KT'+legacy[1];
+  if(text.length<1||text.length>80||!/[\p{L}\p{N}]/u.test(text)||!/^[\p{L}\p{M}\p{N} ._\/-]+$/u.test(text))
+    throw Error('Order: bis zu 80 Zeichen. Buchstaben, Zahlen, Leerzeichen, Punkt, Bindestrich, Unterstrich oder / verwenden.');
+  return text;
 }
+export const canNormalizeOrder=value=>{try{normalizeKT(value);return true;}catch{return false;}};
 
 export function matchesKT(reference, kt) {
   try { return normalizeKT(reference) === normalizeKT(kt); }

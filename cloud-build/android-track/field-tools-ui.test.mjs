@@ -101,7 +101,7 @@ test('a five-digit label can be saved and photographed directly in the Android r
 
 async function fillReturn(view,order='ZRH00568',{pickType,pickSerial,delivery=false}={}){
   await view.press(delivery?'Lieferung erfassen':'Retoure erfassen');
-  for(const removed of ['Return Number','Order Number','Order','Zusatzarbeiten','Quick'])assert.equal(view.named(removed),undefined);
+  for(const removed of ['Return Number','Order Number','KT-Nummer','Zusatzarbeiten','Quick'])assert.equal(view.named(removed),undefined);
   const field=label=>{
     const name=view.named(label);assert(name,label);
     return view.root.query(e=>e.tagName==='label'&&e.children.includes(name)).children.at(-1);
@@ -110,7 +110,7 @@ async function fillReturn(view,order='ZRH00568',{pickType,pickSerial,delivery=fa
     const stopped=field('Logger am Container gestoppt');
     stopped.checked=true;stopped.listeners.change();
   }
-  for(const [label,value] of [['KT-Nummer','KT0007'],['Kunde',order],['Containertyp','400'],
+  for(const [label,value] of [['Order','KT0007'],['Kunde',order],['Containertyp','400'],
     [delivery?'Lieferdatum':'Retourendatum','2026-12-04']])field(label).value=value;
   if(pickType){
     field('Containertyp').value='';
@@ -236,8 +236,8 @@ test('tapping Vorgang anlegen explains missing data and then saves once',async()
       const label=view.named(name);
       return view.root.query(e=>e.tagName==='label'&&e.children.includes(label)).children.at(-1);
     };
-    await click();assert(form.query(e=>e.textContent==='Bitte die KT-Nummer eingeben.'));
-    field('KT-Nummer').value='KT00155';
+    await click();assert(form.query(e=>e.textContent==='Bitte die Order eingeben.'));
+    field('Order').value='KT00155';
     await click();assert(form.query(e=>e.textContent==='Bitte den Kunden eingeben.'));
     field('Kunde').value='Testkunde';field('Containertyp').value='400';
     field('Lieferdatum').value='2026-12-04';field('Anzahl Container').valueAsNumber=1;

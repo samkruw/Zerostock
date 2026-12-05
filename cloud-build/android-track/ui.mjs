@@ -2,7 +2,7 @@ import {isImportedJob,isReadOnlyImportedJob} from './migration.mjs';
 import {datedJobKey,datedJobId,matchingDatedJob,operationDateAt,jobDate,formatOperationDate,validOperationDate} from './job-date.mjs';
 import {startJob, stepsForMode, containerComplete, captureAllowed, galleryEntries, mayExport} from './workflow.mjs';
 import {canBookReturn, returnMovementId, returnTarget, matchesReturnMovement} from './return-stock.mjs';
-import {normalizeKT, warehouseLinks, warehouseContainerArticles, warehouseContainerSerials} from './model.mjs';
+import {normalizeKT, isLegacyOrder, warehouseLinks, warehouseContainerArticles, warehouseContainerSerials} from './model.mjs';
 import {plateCandidates} from './workbook.mjs';
 import {loggerView,loggerSummary,loggerDuration} from './logger-view.mjs';
 
@@ -195,7 +195,7 @@ export function mountTrack(root, context) {
   async function overview() {
     await approve('read');
     const [orders,jobs]=await Promise.all([store.listOrders(),store.listJobs(),reloadTimers()]);
-    valid(); const body=page('KT-Aufträge');
+    valid(); const body=page('Aufträge');
     const search=field(body,'Auftrag, Referenz oder Container suchen',query,{type:'search'});
     const row=actions(body);
     button(row,'Lieferung erfassen',()=>setup('delivery'),{permit:'write',primary:true});
@@ -221,7 +221,7 @@ export function mountTrack(root, context) {
         if(term&&!terms.some(v=>v.includes(term)))continue;
         button(results,key+' · '+count+' Vorgänge',()=>openOrder(key));
       }
-      if(!results.childElementCount)note(results,term?'Keine passenden Aufträge.':'Keine lokalen KT-Aufträge.');
+      if(!results.childElementCount)note(results,term?'Keine passenden Aufträge.':'Keine lokalen Aufträge.');
     }
     search.addEventListener('input',filter);filter();
   }
@@ -292,7 +292,7 @@ export function mountTrack(root, context) {
     });
     let setupArticle,setupSerial;
     for(const [name,text,value] of [
-      ['kt','KT-Nummer',preset],['order','Kunde',''],['type','Containertyp','']
+      ['kt','Order',preset],['order','Kunde',''],['type','Containertyp','']
     ]) {
       inputs[name]=field(confirmFields,text,value,{required:'required'});
       if(name==='type'){
@@ -316,8 +316,10 @@ export function mountTrack(root, context) {
       try {return await run(async()=>{
       const input=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value.trim()]));
       if(stopped&&!stopped.checked)throw Error('Bitte bestätigen: Logger am Container gestoppt.');
-      if(!input.kt)throw Error('Bitte die KT-Nummer eingeben.');
+      if(!input.kt)throw Error('Bitte die Order eingeben.');
       input.kt=normalizeKT(input.kt);
+      if(!isLegacyOrder(input.kt)&&!context.supportsFreeOrder?.())
+        throw Error('Freie Order ist auf dem Pilotserver noch nicht verfügbar. Bestehende KT-Nummern funktionieren weiterhin.');
       if(!input.order)throw Error('Bitte den Kunden eingeben.');
       if(!input.type)throw Error('Bitte den Containertyp auswählen oder eingeben.');
       if(!validOperationDate(input.operationDate))throw Error('Bitte ein gültiges Datum wählen.');
@@ -630,9 +632,9 @@ export function mountTrack(root, context) {
       note(details,[summary.jobs+' Vorgänge',summary.photos+' Fotos',summary.timers+' Timer',
         summary.inserted+' neu',summary.duplicates+' Duplikate',summary.conflicts+' Konflikte'].join(' · '));
       note(details,summary.resumable+' fortsetzbar · '+summary.archived+' im Archiv');
-      if(summary.unmapped?.length)note(details,'KT-Nummern anhand des echten Auftrags prüfen. Eine Return Number ist keine KT-Nummer.');
+      if(summary.unmapped?.length)note(details,'KT-Nummern anhand des echten Auftrags prüfen. Eine alte Return Number ist nicht automatisch die Order.');
       for(const r of summary.unmapped||[]){
-        const input=field(details,(r.kind==='timer'?'KT zur Logger-Erinnerung ':'KT zum Vorgang ')+(r.reference||r.id),links[r.id]||'',{placeholder:'KT-Nummer'});
+        const input=field(details,(r.kind==='timer'?'KT zur Logger-Erinnerung ':'KT zum Vorgang ')+(r.reference||r.id),links[r.id]||'',{placeholder:'Order'});
         linkFields.set(r.id,input);input.addEventListener('input',()=>{report=null;});
       }
       if(summary.canCommit)button(details,'Geprüftes Backup importieren',async()=>{
