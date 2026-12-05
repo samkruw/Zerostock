@@ -1,5 +1,6 @@
 // Same Tesseract.js v5 and English best_int model used by standalone ContainerTrack.
 // Package archives are pinned and verified before extracting allowlisted files.
+import {gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
@@ -17,7 +18,7 @@ const packages=[
     'LICENSE':'tesseract-core-LICENSE'
   }],
   ['@tesseract.js-data/eng','eng-1.0.0','c9bddf2e2f0a214ac7918f3f4a3caf45e09ce8674fe26662ae7787ac8927f7bb',{
-    '4.0.0_best_int/eng.traineddata.gz':'eng.traineddata.gz'
+    '4.0.0_best_int/eng.traineddata.gz':'eng.traineddata'
   }]
 ];
 export const ocrAssets=packages.flatMap(([, , ,files])=>Object.values(files).map(name=>'track-ocr/'+name));
@@ -33,7 +34,9 @@ export function stageOcr(dir){
       if(sha!==expected)throw Error('Unexpected OCR package checksum: '+pkg);
       for(const [source,name] of Object.entries(assets)){
         const value=execFileSync('tar',['-xOf',archive,'package/'+source],{maxBuffer:32*1024*1024});
-        fs.writeFileSync(path.join(target,name),value);
+        // Android packaging transparently strips .gz and expands these assets.
+        // Stage the expanded model ourselves so the APK matches the verified staging.
+        fs.writeFileSync(path.join(target,name),source.endsWith('.gz')?gunzipSync(value):value);
       }
     }
   } finally { fs.rmSync(tmp,{recursive:true,force:true}); }

@@ -112,7 +112,7 @@ export function startOriginalScanner({isCurrent}) {
       if(closed)throw Error('Scanner geschlossen.');
       return api.createWorker('eng',1,{
         logger:()=>{},errorHandler:()=>{},
-        workerBlobURL:false,workerPath:new URL('worker.min.js',root).href,
+        gzip:false,workerBlobURL:false,workerPath:new URL('worker.min.js',root).href,
         corePath:root.href,langPath:root.href,cachePath:'container-track-v5'
       });
     });

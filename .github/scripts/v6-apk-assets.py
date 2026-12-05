@@ -14,7 +14,7 @@ web = {f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in (args.src/'www
 assert web == expected['pwa'] and 'container-track.js' not in web
 android = expected['android']
 ocr = {
-    'tesseract.min.js', 'worker.min.js', 'eng.traineddata.gz',
+    'tesseract.min.js', 'worker.min.js', 'eng.traineddata',
     'tesseract-core-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js',
     'tesseract-core-lstm.wasm', 'tesseract-core-simd-lstm.wasm',
     'tesseract-LICENSE.md', 'tesseract-core-LICENSE'
