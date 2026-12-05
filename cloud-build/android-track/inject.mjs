@@ -1,3 +1,5 @@
+import {orderStyles} from './order-style.mjs';
+
 // Applied only to the Android copy of the already-built, verified web shell.
 function insertOnce(html, anchor, replacement) {
   if (html.split(anchor).length !== 2) throw new Error('Unexpected Android shell anchor: ' + anchor.slice(0, 70));
@@ -13,7 +15,7 @@ export function injectAndroidHtml(html) {
   if (!nav) throw new Error('Mobile navigation missing');
   result = insertOnce(result, nav[0], nav[0].replace('</nav>', mobile + '</nav>'));
   result = insertOnce(result, '</main></div>', '<section class="view" id="containerTrackView" aria-label="Container Track"></section>\n</main></div>');
-  result = insertOnce(result, '</head>', '<style>@media(max-width:980px){#mobileBottom:has([data-track-tab]:not([hidden])){grid-template-columns:repeat(6,minmax(0,1fr))}#mobileBottom [data-track-tab]{overflow-wrap:anywhere}}</style>\n</head>');
+  result = insertOnce(result, '</head>', '<style>@media(max-width:980px){#mobileBottom:has([data-track-tab]:not([hidden])){grid-template-columns:repeat(6,minmax(0,1fr))}#mobileBottom [data-track-tab]{overflow-wrap:anywhere}}</style>\n<style>'+orderStyles+'</style>\n</head>');
   result = insertOnce(result, '[v]||v}', '[v]||(v==="containerTrack"?"Container Track":v);window.zeroStockTrackRefresh?.()}');
   result = insertOnce(result, 'el=>el.inert=locked);', 'el=>el.inert=locked);window.zeroStockTrackRefresh?.();');
   result = insertOnce(result, "sessionEpoch++;profileRevision++;", "sessionEpoch++;window.zeroStockTrackRefresh?.();profileRevision++;");

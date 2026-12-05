@@ -110,6 +110,30 @@ function serialPicker(parent,input,getArticle,getKT,mode,{isUsed=()=>false}={}){
 function jobCustomer(job){
   return (job.mode==='delivery'?job.deliveryMeta:job.returnMeta)?.order;
 }
+function displayCustomer(job) {
+  const value=String(jobCustomer(job)??'').trim();
+  return value&&!/^[–—-]+$/.test(value)?value:'';
+}
+function customersFor(jobs) {
+  const names=new Map();
+  for(const record of jobs){
+    const customer=displayCustomer(record);
+    if(customer&&!names.has(customer.toLocaleLowerCase('de-CH')))names.set(customer.toLocaleLowerCase('de-CH'),customer);
+  }
+  return [...names.values()];
+}
+function entriesText(count,singular,plural){return count+' '+(count===1?singular:plural);}
+const modeTitle=mode=>mode==='return'?'Retoure':'Lieferung';
+const orderedJobs=records=>[...records].sort((a,b)=>String(jobDate(b)||'').localeCompare(String(jobDate(a)||''))||(b.updatedAt||0)-(a.updatedAt||0));
+const photoTitle=(record,step)=>step==='content'?'Retoureninhalt':stepsForMode(record.mode).find(s=>s.id===step)?.label||'Dokumentationsfoto';
+const movementTitle=type=>({in:'Einbuchung',out:'Ausbuchung',adjust:'Bestandskorrektur',loss:'Schwund',transfer:'Umlagerung',move:'Umlagerung'})[type]||'Lagerbewegung';
+function historyTitle(e){
+  if(e.dateCorrection)return 'Datum korrigiert';
+  if(e.kind==='order')return 'Auftragsdaten gespeichert';
+  if(e.kind==='job')return e.body?.mode?modeTitle(e.body.mode)+' gespeichert':'Vorgang gespeichert';
+  if(e.kind==='timer')return 'Logger aktualisiert';
+  return 'Änderung gespeichert';
+}
 function note(parent,text) {parent.append(element('p','note',text));}
 function date(value) {return value?new Date(value).toLocaleString('de-CH'):'–';}
 function label(job) {
@@ -192,34 +216,63 @@ export function mountTrack(root, context) {
   }
   function actions(parent) {const row=element('div','actions');parent.append(row);return row;}
   function back(parent,action=overview) {button(actions(parent),'Zurück',action);}
+  function orderRow(parent,title,meta,action,{badge,state,permit}={}){
+    const b=button(parent,'',action,{permit});
+    if(!b)return;
+    b.classList.add('ct-row');
+    const copy=element('span');copy.append(element('span','ct-title',title));
+    if(meta)copy.append(element('span','ct-meta',meta));
+    const side=element('span','ct-side');
+    if(badge){
+      const chip=element('span','ct-chip',badge);if(state)chip.dataset.state=state;
+      side.append(chip);
+    }
+    const chevron=element('span','','›');chevron.setAttribute('aria-hidden','true');
+    side.append(chevron);b.append(copy,side);
+  }
+  function orderSection(parent,title,count,{fold=false,open=false}={}){
+    const outer=element(fold?'details':'section','ct-section'+(fold?' ct-fold':''));
+    const head=element(fold?'summary':'h4','',title);
+    head.append(element('span','ct-count',count));
+    const inner=element('div','ct-content');
+    if(fold)outer.open=open;
+    outer.append(head,inner);parent.append(outer);return inner;
+  }
+  function orderFact(parent,title,meta){
+    const row=element('div','ct-fact');row.append(element('span','ct-title',title));
+    if(meta)row.append(element('span','ct-meta',meta));parent.append(row);
+  }
   async function overview() {
     await approve('read');
     const [orders,jobs]=await Promise.all([store.listOrders(),store.listJobs(),reloadTimers()]);
     valid(); const body=page('Aufträge');
-    const search=field(body,'Auftrag, Referenz oder Container suchen',query,{type:'search'});
+    const search=field(body,'Order, Kunde oder Container suchen',query,{type:'search'});
     const row=actions(body);
     button(row,'Lieferung erfassen',()=>setup('delivery'),{permit:'write',primary:true});
     button(row,'Retoure erfassen',()=>setup('return'),{permit:'write'});
     button(row,'Backup importieren',importPage,{permit:'import'});
     button(row,'Synchronisieren',async()=>{notice.textContent='Synchronisierung läuft …';await approve('read');const result=await context.sync();await overview();notice.textContent=result.blocked?'Einige Änderungen warten auf Berechtigungen oder eine Konfliktklärung.':'Synchronisierung abgeschlossen.';});
-    const results=element('div','serialList');body.append(results);
+    const results=element('div','ct-orders');body.append(results);
     const byKT=new Map();
     for(const j of jobs){
-      if(!byKT.has(j.kt))byKT.set(j.kt,{count:0,terms:[]});
-      const related=byKT.get(j.kt);related.count++;
+      if(!byKT.has(j.kt))byKT.set(j.kt,{records:[],terms:[]});
+      const related=byKT.get(j.kt);related.records.push(j);
       related.terms.push(j.reference,jobDate(j),formatOperationDate(jobDate(j)),j.deliveryMeta?.order,j.returnMeta?.order,j.deliveryMeta?.zrh);
       for(const c of j.containers||[])related.terms.push(c.number,c.type);
     }
     const searchEntries=orders.map(({kt:key})=>{
-      const related=byKT.get(key);
-      return {key,count:related?.count||0,terms:[key,...(related?.terms||[])].map(v=>String(v??'').toLocaleLowerCase())};
-    });
+      const related=byKT.get(key),records=orderedJobs(related?.records||[]),latest=records[0];
+      return {key,records,latest,terms:[key,...(related?.terms||[])].map(v=>String(v??'').toLocaleLowerCase())};
+    }).sort((a,b)=>String(jobDate(b.latest)||'').localeCompare(String(jobDate(a.latest)||''))||(b.latest?.updatedAt||0)-(a.latest?.updatedAt||0)||a.key.localeCompare(b.key,'de-CH'));
     function filter() {
       query=search.value; const term=query.trim().toLocaleLowerCase();
       results.replaceChildren();
-      for(const {key,count,terms} of searchEntries) {
+      for(const {key,records,latest,terms} of searchEntries) {
         if(term&&!terms.some(v=>v.includes(term)))continue;
-        button(results,key+' · '+count+' Vorgänge',()=>openOrder(key));
+        const names=customersFor(records);
+        const customer=names.length>1?'Mehrere Kunden':names[0];
+        const meta=[customer,latest&&formatOperationDate(jobDate(latest))].filter(Boolean).join(' · ');
+        orderRow(results,key,meta||'Keine Vorgangsdaten',()=>openOrder(key),{badge:entriesText(records.length,'Vorgang','Vorgänge')});
       }
       if(!results.childElementCount)note(results,term?'Keine passenden Aufträge.':'Keine lokalen Aufträge.');
     }
@@ -229,36 +282,73 @@ export function mountTrack(root, context) {
     await approve('read');
     const order=await store.getOrder(key); if(!order)throw Error('Auftrag nicht verfügbar.');
     await reloadTimers();
-    kt=order.kt;const body=page('Auftragsansicht · '+kt); back(body);
-    const create=actions(body);
-    button(create,'Lieferung hinzufügen',()=>setup('delivery',kt),{permit:'write'});
-    button(create,'Retoure hinzufügen',()=>setup('return',kt),{permit:'write'});
-    const jobs=order.jobs||[];
-    for(const record of jobs)button(body,label(record)+' · '+record.containers.length+' Container',()=>openJob(record.jobId));
-    if(!jobs.length)note(body,'Noch keine Lieferungen oder Retouren.');
+    kt=order.kt;const body=page('Auftragsdetails');
+    body.parentElement.classList.add('ct-order-shell');
+    const top=element('div','ct-top');body.append(top);
+    button(top,'‹ Alle Aufträge',overview);
+    const jobs=orderedJobs(order.jobs||[]),customers=customersFor(jobs);
+    const hero=element('div','ct-hero');
+    hero.append(element('span','ct-eyebrow','Order'),element('h3','',kt),
+      element('p','ct-customer',customers.length===1?'Kunde: '+customers[0]:customers.length>1?'Kunden: '+customers.join(', '):'Kein Kunde hinterlegt'));
+    const stats=element('dl','ct-stats');
+    for(const [label,value] of [['Vorgänge',jobs.length],['Lieferungen',jobs.filter(j=>j.mode==='delivery').length],['Retouren',jobs.filter(j=>j.mode==='return').length]]){
+      const stat=element('div');stat.append(element('dt','',label),element('dd','',value));stats.append(stat);
+    }
+    hero.append(stats);body.append(hero);
+    if(context.can('write')){
+      const create=element('div','ct-actions');body.append(create);
+      button(create,'Lieferung erfassen',()=>setup('delivery',key),{permit:'write',primary:true});
+      button(create,'Retoure erfassen',()=>setup('return',key),{permit:'write'});
+    }
+    const operations=orderSection(body,'Lieferungen & Retouren',jobs.length);
+    for(const record of jobs){
+      const containers=record.containers||[];
+      const isArchive=isReadOnlyImportedJob(record), complete=exportReady(record)||
+        Boolean(containers.length&&containers.every(c=>c.completedAt));
+      const customer=displayCustomer(record),reference=String(record.reference??'').trim();
+      const legacyReference=reference&&!/^[–—-]+$/.test(reference)&&![customer,kt].some(v=>v.toLowerCase()===reference.toLowerCase())?reference:'';
+      const meta=[formatOperationDate(jobDate(record)),customer||legacyReference,entriesText(containers.length,'Container','Container')].filter(Boolean).join(' · ');
+      orderRow(operations,modeTitle(record.mode),meta,()=>openJob(record.jobId),{
+        badge:isArchive?'Archiv':complete?'Dokumentiert':'Offen',state:complete?'done':'open'
+      });
+    }
+    if(!jobs.length)note(operations,'Noch keine Lieferungen oder Retouren.');
     const warehouse=warehouseLinks(kt,{movements:context.getMovements(),cartons:context.getCartons()},jobs);
-    body.append(element('h4','','Lagerbewegungen'));
-    if(!warehouse.movements.length)note(body,'Keine passenden Bewegungen im geladenen Journal.');
-    for(const move of warehouse.movements)note(body,[date(move.ts),move.article||move.cartonId,move.type,String(move.qty??''),move.reference].filter(Boolean).join(' · '));
-    body.append(element('h4','','Artikel und Container'));
-    for(const item of warehouse.articles)note(body,[item.article,item.name,item.location,'Bestand '+item.stock].filter(Boolean).join(' · '));
-    for(const record of jobs) for(const c of record.containers) {
-      if(c.number)note(body,[c.type,c.number].filter(Boolean).join(' · '));
+    const containers=jobs.flatMap(record=>(record.containers||[]).filter(c=>c.number));
+    const inventory=orderSection(body,'Artikel & Container',warehouse.articles.length+containers.length,{fold:true});
+    for(const item of warehouse.articles)orderFact(inventory,item.article?'Artikel '+item.article:item.name||'Artikel',
+      [item.name&&item.name!==item.article?item.name:'',item.location?'Lagerplatz '+item.location:'',item.stock!=null?'Bestand '+item.stock:''].filter(Boolean).join(' · '));
+    for(const c of containers)orderFact(inventory,'Seriennummer '+c.number,c.type?'Containertyp '+c.type:'');
+    if(!inventory.childElementCount)note(inventory,'Keine verknüpften Artikel oder Container.');
+    const moves=orderSection(body,'Lagerbewegungen',warehouse.movements.length,{fold:true});
+    for(const move of [...warehouse.movements].sort((a,b)=>(b.ts||0)-(a.ts||0))){
+      orderFact(moves,movementTitle(move.type),
+        [date(move.ts),move.article||move.cartonId?'Artikel '+(move.article||move.cartonId):'',move.qty!=null?'Menge '+move.qty:''].filter(Boolean).join(' · '));
     }
-    body.append(element('h4','','Fotos auf diesem Gerät'));
-    for(const record of jobs)for(const entry of galleryEntries(record)){
-      button(body,[entry.container.number,entry.step].join(' · '),()=>preview(record,entry,()=>openOrder(kt)),{permit:'photos'});
+    if(!warehouse.movements.length)note(moves,'Keine passenden Bewegungen im geladenen Journal.');
+    if(context.can('photos')){
+      const entries=jobs.flatMap(record=>galleryEntries(record).map(entry=>({record,entry})));
+      const photos=orderSection(body,'Fotos auf diesem Gerät',entries.length,{fold:true});
+      for(const {record,entry} of entries){
+        orderRow(photos,photoTitle(record,entry.step),'Container '+entry.container.number,()=>preview(record,entry,()=>openOrder(key)),{permit:'photos'});
+      }
+      if(!entries.length)note(photos,'Keine Fotos zu diesem Auftrag vorhanden.');
     }
-    body.append(element('h4','','Logger'));
-    for(const timer of order.timers||[])addTimerRow(body,timer,()=>openOrder(key));
-    updateTimers();
-    body.append(element('h4','','Auftragshistorie'));
-    for(const e of order.history||[]){
+    const orderTimers=order.timers||[];
+    if(orderTimers.length){
+      const logger=orderSection(body,'Logger',orderTimers.length,{fold:true,open:orderTimers.some(t=>!t.confirmedAt)});
+      for(const timer of orderTimers)addTimerRow(logger,timer,()=>openOrder(key));
+      updateTimers();
+    }
+    const history=order.history||[];
+    const timeline=orderSection(body,'Auftragshistorie',history.length,{fold:true});
+    for(const e of [...history].reverse()){
       const correction=e.dateCorrection;
-      note(body,[date(e.at||e.ts||e.createdAt),correction?
-        'Datum: '+(formatOperationDate(correction.from)||'ohne Datum')+' → '+formatOperationDate(correction.to):
-        e.action||e.type||e.kind,e.reference||e.jobId].filter(Boolean).join(' · '));
+      const detail=correction?(formatOperationDate(correction.from)||'ohne Datum')+' → '+formatOperationDate(correction.to)
+        :e.body?.mode?displayCustomer(e.body)||'':'';
+      orderFact(timeline,historyTitle(e),[date(e.at||e.ts||e.createdAt),detail].filter(Boolean).join(' · '));
     }
+    if(!history.length)note(timeline,'Noch keine Änderungen im Verlauf.');
   }
   function addTimerRow(body,timer,refresh){
     const group=element('div','result'),status=element('p','note'),progress=element('progress');
