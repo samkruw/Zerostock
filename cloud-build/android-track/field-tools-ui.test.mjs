@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {mountTrack} from './ui.mjs';
 
 class Element {
-  constructor(tag='div'){this.tagName=tag;this.children=[];this.listeners={};this.attrs={};this.value='';this.disabled=false;this.textContent='';}
-  append(...children){this.children.push(...children);}
-  replaceChildren(...children){this.children=children;}
+  constructor(tag='div'){this.tagName=tag;this.children=[];this.listeners={};this.attrs={};this.value='';this.disabled=false;this.textContent='';this.dataset={};this.classList={add:name=>{this.className=[this.className,name].filter(Boolean).join(' ');}};}
+  append(...children){for(const child of children)child.parentElement=this;this.children.push(...children);}
+  replaceChildren(...children){this.children=[];this.append(...children);}
   setAttribute(name,value){this.attrs[name]=String(value);}
   removeAttribute(name){delete this.attrs[name];}
   addEventListener(name,fn){this.listeners[name]=fn;}
@@ -34,7 +34,7 @@ function setup({ocr='CT\n00235\nLabel 0003',dueAt=10100,photoFixture=false,cance
     ...(photoFixture?{bookReturn:async()=>({pending:false})}:{}),...(stockOut?{bookDelivery:stockOut}:{})});
   const named=text=>root.query(e=>e.textContent===text);
   const press=async text=>{
-    const button=named(text);assert(button, 'missing button '+text);
+    const button=root.query(e=>e.tagName==='button'&&(e.textContent===text||e.query(n=>n.className==='ct-title'&&n.textContent===text)));assert(button, 'missing button '+text);
     await button.listeners.click();
   };
   return {root,named,press,unmount,setNow(t){now=t;tick();},saved,cancelled,captures};
@@ -43,8 +43,8 @@ function setup({ocr='CT\n00235\nLabel 0003',dueAt=10100,photoFixture=false,cance
 test('ambiguous OCR exposes selection and does not set or save the raw label',async()=>{
   const view=setup();try {
     await new Promise(setImmediate);
-    await view.press('KT0007 · 1 Vorgänge');
-    await view.press('Retoure · R001 · 1 Container');
+    await view.press('KT0007');
+    await view.press('Retoure');
     const serial=view.named('Seriennummer vom Etikett');
     assert(serial);
     const field=view.root.query(e=>e.tagName==='label'&&e.children.includes(serial)).children.at(-1);
@@ -62,7 +62,7 @@ test('ambiguous OCR exposes selection and does not set or save the raw label',as
 test('open order logger changes from waiting to overdue and only then confirms',async()=>{
   const view=setup();try {
     await new Promise(setImmediate);
-    await view.press('KT0007 · 1 Vorgänge');
+    await view.press('KT0007');
     const button=view.named('Logger-Start bestätigen');
     assert.equal(button.disabled,true);
     await button.listeners.click();
@@ -81,8 +81,8 @@ test('open order logger changes from waiting to overdue and only then confirms',
 test('a five-digit label can be saved and photographed directly in the Android return UI',async()=>{
   const view=setup({photoFixture:true});try{
     await new Promise(setImmediate);
-    await view.press('KT0007 · 1 Vorgänge');
-    await view.press('Retoure · R001 · 04.12.2026 · 1 Container');
+    await view.press('KT0007');
+    await view.press('Retoure');
     assert.equal(view.named('Foto aufnehmen').disabled,false);
     await view.press('Foto aufnehmen');
     assert(view.named('Bitte zuerst die Seriennummer vom Etikett eingeben.'));
@@ -152,8 +152,8 @@ test('return with the same KT, date and Order reopens an older job without overw
 test('camera cancellation keeps the locally saved serial and reopens without a photo',async()=>{
   const view=setup({photoFixture:true,cancelCamera:true});try{
     await new Promise(setImmediate);
-    await view.press('KT0007 · 1 Vorgänge');
-    await view.press('Retoure · R001 · 04.12.2026 · 1 Container');
+    await view.press('KT0007');
+    await view.press('Retoure');
     const serial=view.named('Seriennummer vom Etikett');
     view.root.query(e=>e.tagName==='label'&&e.children.includes(serial)).children.at(-1).value='00234';
     await view.press('Foto aufnehmen');
@@ -179,8 +179,8 @@ test('delivery can select type 400 and its available serial directly, without bo
   ];
   const view=setup({stockArticles:articles,delivery:true});try{
     await new Promise(setImmediate);
-    await view.press('KT0007 · 1 Vorgänge');
-    await view.press('Lieferung · R001 · 1 Container');
+    await view.press('KT0007');
+    await view.press('Lieferung');
     const select=name=>view.root.query(e=>e.attrs['aria-label']===name);
     const type=select('Containertyp aus ZeroStock');
     assert.deepEqual(type.children.map(x=>x.value),['','400','500']);
@@ -270,8 +270,8 @@ test('a saved delivery serial can be booked out before any filled photo without 
   }});
   try{
     await new Promise(setImmediate);
-    await view.press('KT0007 · 1 Vorgänge');
-    await view.press('Lieferung · R001 · 04.12.2026 · 1 Container');
+    await view.press('KT0007');
+    await view.press('Lieferung');
     await view.press('Seriennummer aus ZeroStock wählen');
     await view.press('0401');await view.press('Etikett übernehmen');
     assert.equal(view.captures.length,0);
@@ -279,5 +279,20 @@ test('a saved delivery serial can be booked out before any filled photo without 
     assert.equal(calls,1);
     assert(view.named('In ZeroStock für diese Order ausgebucht.'));
     assert.equal(view.named('Aus ZeroStock ausbuchen'),undefined);
+  }finally{view.unmount();}
+});
+
+test('order detail keeps documentary status and collapses secondary history',async()=>{
+  const view=setup({photoFixture:true});try{
+    await new Promise(setImmediate);
+    assert(view.named('1 Vorgang'));
+    await view.press('KT0007');
+    assert(view.named('‹ Alle Aufträge'));
+    assert(view.named('04.12.2026 · R001 · 1 Container'));
+    assert(view.named('Offen'));
+    const history=view.root.query(e=>e.tagName==='details'&&e.query(n=>n.textContent==='Auftragshistorie'));
+    assert.equal(history.open,false);
+    await view.press('‹ Alle Aufträge');
+    assert(view.named('1 Vorgang'));
   }finally{view.unmount();}
 });
