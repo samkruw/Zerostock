@@ -18,13 +18,13 @@ export function stepsForMode(mode) {
 export function newBlankContainer() { return {number:'',photos:{},completedAt:null}; }
 export function startJob(input, jobId, now) {
   const {mode,kt,reference,order,type,additionalWork,quick,count,loggerStoppedAt,operationDate} = input;
-  if (!['delivery','return'].includes(mode) || ![kt,reference,order,type,additionalWork,quick].every(v=>typeof v==='string' && v.trim())) {
-    throw Error('Bitte KT, Referenz, Order, Containertyp, Zusatzarbeiten und Quick ausfüllen.');
+  if (!['delivery','return'].includes(mode) || ![kt,reference,order,type].every(v=>typeof v==='string' && v.trim())) {
+    throw Error('Bitte KT-Nummer, Kunde und Containertyp ausfüllen.');
   }
   if (!Number.isSafeInteger(count) || count < 1 || count > 50) throw Error('1 bis 50 Container erfassen.');
   if (mode === 'return' && !loggerStoppedAt) throw Error('Bitte zuerst bestätigen, dass der Logger gestoppt wurde.');
   if(operationDate!==undefined)datedJobKey(kt,mode,operationDate,reference);
-  const meta = {order,additionalWork,quick};
+  const meta = {order,...(additionalWork?{additionalWork}:{}),...(quick?{quick}:{})};
   return {
     jobId, kt, reference, mode, ...(operationDate ? {operationDate} : {}), containerCount:count, currentIndex:0,
     containers:Array.from({length:count},()=>({...newBlankContainer(),type})),

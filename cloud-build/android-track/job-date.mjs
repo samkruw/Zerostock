@@ -21,7 +21,7 @@ export function datedJobKey(kt,mode,date,reference){
   if(!validOperationDate(date))throw Error('Bitte ein gültiges Vorgangsdatum wählen.');
   if(!['delivery','return'].includes(mode))throw Error('Ungültige Vorgangsart.');
   const ref=typeof reference==='string'?reference.trim().replace(/\s+/g,' ').toUpperCase():'';
-  if(!ref||ref.length>120||!/[\p{L}\p{N}]/u.test(ref))throw Error('Bitte eine eindeutige Order-Nummer eingeben.');
+  if(!ref||ref.length>120||!/[\p{L}\p{N}]/u.test(ref))throw Error('Bitte einen eindeutigen Kunden oder eine gültige Referenz eingeben.');
   return JSON.stringify([normalizeKT(kt),mode,date,ref]);
 }
 export function matchingDatedJob(jobs,key){

@@ -55,7 +55,6 @@ function articlePicker(parent,typeInput,getCartons,{initialId='',onChange=()=>{}
     fillOptions(select,items.length?'Containertyp wählen':'Keine Containerartikel geladen',items,c?.id);
     onChange(c);
   }
-  select.addEventListener('focus',refresh);
   select.addEventListener('change',()=>{
     const c=warehouseContainerArticles(getCartons()).find(c=>c.id===select.value);
     id=c?.id||'';if(c)typeInput.value=articleCode(c);refresh();
@@ -64,11 +63,58 @@ function articlePicker(parent,typeInput,getCartons,{initialId='',onChange=()=>{}
   refresh();
   return selected;
 }
+function serialPicker(parent,input,getArticle,getKT,mode,{isUsed=()=>false}={}){
+  const area=element('div','actions'),choices=element('div','result');
+  const toggle=element('button','btn','Seriennummer aus ZeroStock wählen');
+  toggle.type='button';toggle.setAttribute('aria-expanded','false');
+  choices.hidden=true;area.append(toggle,choices);parent.append(area);
+  let picked;
+  function close(){choices.hidden=true;choices.replaceChildren();toggle.setAttribute('aria-expanded','false');}
+  function articleChanged(article){
+    if(picked&&article?.id!==picked.cartonId){if(input.value===picked.number)input.value='';picked=null;}
+    close();
+  }
+  const eligible=(article,kt)=>warehouseContainerSerials(article,kt,mode).filter(u=>!isUsed(u.number,article));
+  toggle.addEventListener('click',()=>{
+    if(!choices.hidden){close();return;}
+    choices.hidden=false;toggle.setAttribute('aria-expanded','true');
+    const article=getArticle();
+    if(!article){note(choices,'Zuerst einen Containertyp aus ZeroStock wählen.');return;}
+    const options=eligible(article,getKT());
+    if(!options.length){note(choices,'Keine passende Seriennummer geladen. Nummer eintippen oder nochmals öffnen, wenn der Bestand geladen ist.');return;}
+    const search=field(choices,'Seriennummer suchen','',{type:'search',autocomplete:'off'});
+    const results=element('div','actions');choices.append(results);
+    function show(){
+      results.replaceChildren();
+      const q=cleanLabelNumber(search.value).toLocaleLowerCase();
+      const found=options.filter(u=>u.number.toLocaleLowerCase().includes(q));
+      if(!found.length){note(results,'Keine passende Nummer.');return;}
+      for(const unit of found.slice(0,80)){
+        const b=element('button','btn',unit.number);b.type='button';
+        b.addEventListener('click',()=>{
+          const current=getArticle();
+          if(current?.id!==article.id||!eligible(current,getKT()).some(u=>u.number===unit.number)){
+            results.replaceChildren();note(results,'Nummer nicht mehr verfügbar. Bitte Auswahl erneut öffnen.');return;
+          }
+          input.value=unit.number;picked={cartonId:current.id,number:unit.number};close();
+        });
+        results.append(b);
+      }
+      if(found.length>80)note(results,'Weitere Nummern verfügbar. Suche eingrenzen.');
+    }
+    search.addEventListener('input',show);show();
+  });
+  input.addEventListener('input',()=>{picked=null;close();});
+  return {articleChanged,picked:()=>picked,manual(number){picked=null;input.value=number;close();}};
+}
+function jobCustomer(job){
+  return (job.mode==='delivery'?job.deliveryMeta:job.returnMeta)?.order;
+}
 function note(parent,text) {parent.append(element('p','note',text));}
 function date(value) {return value?new Date(value).toLocaleString('de-CH'):'–';}
 function label(job) {
   const isReturn=job.mode==='return';
-  const ref=isReturn&&job.reference===job.returnMeta?.order?'':job.reference;
+  const ref=job.reference===jobCustomer(job)?'':job.reference;
   return [isReturn?'Retoure':'Lieferung',ref,formatOperationDate(jobDate(job))].filter(Boolean).join(' · ');
 }
 // Android paste/scans can add invisible formatting characters to a numeric label.
@@ -77,6 +123,7 @@ function cleanLabelNumber(value){
   const digits=text.replace(/[\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g,'');
   return /^[0-9]+$/.test(digits)?digits:text;
 }
+const validSerial=number=>number.length<=120&&!/[\x00-\x1f\x7f]/.test(number)&&!/[\uD800-\uDFFF]/u.test(number);
 function message(err) {return err?.message || 'Vorgang konnte nicht abgeschlossen werden.';}
 
 export function mountTrack(root, context) {
@@ -244,26 +291,28 @@ export function mountTrack(root, context) {
       loggerStoppedAt=stopped.checked?Date.now():null;
       confirmFields.disabled=!stopped.checked;
     });
-    let setupArticle;
+    let setupArticle,setupSerial;
     for(const [name,text,value] of [
-      ['kt','KT-Nummer',preset],...(mode==='delivery'?[['reference','Order Number','']]:[]),
-      ['order','Order',''],['type','Containertyp',''],['additionalWork','Zusatzarbeiten',''],['quick','Quick','']
+      ['kt','KT-Nummer',preset],['order','Kunde',''],['type','Containertyp','']
     ]) {
       inputs[name]=field(confirmFields,text,value,{required:'required'});
       if(name==='type'){
         inputs[name].setAttribute('placeholder','Aus ZeroStock wählen oder eingeben');
-        setupArticle=articlePicker(confirmFields,inputs.type,context.getCartons);
+        setupArticle=articlePicker(confirmFields,inputs.type,context.getCartons,{onChange:c=>setupSerial?.articleChanged(c)});
       }
     }
     inputs.operationDate=field(confirmFields,mode==='return'?'Retourendatum':'Lieferdatum',operationDateAt(Date.now()),{type:'date',required:'required'});
     const count=field(confirmFields,'Anzahl Container','1',{type:'number',required:'required',min:'1',max:'50',step:'1'});
+    const firstSerial=field(confirmFields,'Seriennummer für den ersten Container (optional)','',{autocomplete:'off',maxlength:120});
+    setupSerial=serialPicker(confirmFields,firstSerial,setupArticle,()=>inputs.kt.value,mode);
+    inputs.kt.addEventListener('input',()=>setupSerial.articleChanged(null));
     const submit=element('button','btn primary','Vorgang anlegen');submit.type='submit';confirmFields.append(submit);
     form.addEventListener('submit',e=>{e.preventDefault();return run(async()=>{
       await approve('write');
       const input=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value.trim()]));
       input.kt=normalizeKT(input.kt);
-      // Keep the existing server schema and use Order as the internal return reference.
-      if(mode==='return')input.reference=input.order;
+      // Same stored fields as before; customer replaces the separately entered reference.
+      input.reference=input.order;
       const key=datedJobKey(input.kt,mode,input.operationDate,input.reference);
       const jobId=await datedJobId(key);
       const openDuplicate=async existing=>{
@@ -271,11 +320,24 @@ export function mountTrack(root, context) {
         notice.textContent='Diesen Vorgang gibt es bereits. Vorhandenen Vorgang geöffnet.';
       };
       const existing=await store.getJob(jobId)||matchingDatedJob((await store.listJobs(input.kt)).map(j=>
-        mode==='return'&&j.mode==='return'&&!isReadOnlyImportedJob(j)&&j.returnMeta?.order ? {...j,reference:j.returnMeta.order} : j),key);
+        j.mode===mode&&!isReadOnlyImportedJob(j)&&jobCustomer(j) ? {...j,reference:jobCustomer(j)} : j),key);
       if(existing)return openDuplicate(existing);
       const newJob=startJob({...input,mode,count:count.valueAsNumber,loggerStoppedAt},jobId,Date.now());
       const article=setupArticle();
       if(article)for(const c of newJob.containers)c.cartonId=article.id;
+      const number=cleanLabelNumber(firstSerial.value),picked=setupSerial.picked();
+      if(number){
+        if(!validSerial(number))throw Error('Die Seriennummer enthält ungültige Zeichen.');
+        const available=warehouseContainerSerials(article,input.kt,mode).some(u=>u.number===number);
+        if(picked&&(article?.id!==picked.cartonId||!available))
+          throw Error('Seriennummer in ZeroStock nicht mehr verfügbar. Bitte erneut auswählen.');
+        const owners=context.getCartons().filter(c=>Object.values(c.containerUnits||{}).some(u=>u.number===number));
+        if(owners.length&&!owners.some(c=>c.id===article?.id))
+          throw Error('Die Seriennummer ist unter einem anderen Containertyp registriert.');
+        if(mode==='delivery'&&!/^\d{4}$/.test(number)&&!owners.length)
+          throw Error('Vierstellige Nummer oder registrierte Seriennummer verwenden.');
+        newJob.containers[0].number=number;
+      }
       try{
         const saved=await store.saveJob(input.kt,newJob,{expectedRevision:0});await openJob(saved.jobId);
       }catch(e){
@@ -393,36 +455,19 @@ export function mountTrack(root, context) {
 
   function editLabel(body,container){
     const type=field(body,'Containertyp',container.type||'');
-    let serial,serialSelect,picked;
+    let picker;
     const used=(number,article)=>job.containers.some((c,i)=>i!==index&&c.number===number&&
       (c.cartonId?c.cartonId===article?.id:c.type===articleCode(article)||c.type===article?.name));
-    function refreshSerials(article){
-      if(!serialSelect)return;
-      if(picked&&article?.id!==picked.cartonId){if(serial.value===picked.number)serial.value='';picked=null;}
-      const options=warehouseContainerSerials(article,job.kt,job.mode)
-        .filter(unit=>!used(unit.number,article)).map(unit=>[unit.number,unit.number+(unit.status==='out'?' · diesem Auftrag zugeordnet':' · im Bestand')]);
-      fillOptions(serialSelect,!article?'Zuerst Containertyp wählen':options.length?'Seriennummer wählen':'Keine passenden Seriennummern',options,serial.value);
-    }
-    const selectedArticle=articlePicker(body,type,context.getCartons,{initialId:container.cartonId,onChange:refreshSerials});
-    serial=field(body,'Seriennummer vom Etikett',container.number||'',{autocomplete:'off',maxlength:120});
-    serialSelect=selectField(body,'Seriennummer aus ZeroStock');
-    serial.addEventListener('input',()=>{picked=null;refreshSerials(selectedArticle());});
-    serialSelect.addEventListener('focus',()=>refreshSerials(selectedArticle()));
-    serialSelect.addEventListener('change',()=>{
-      const selected=serialSelect.value,article=selectedArticle();
-      if(!selected||!warehouseContainerSerials(article,job.kt,job.mode).some(unit=>unit.number===selected&&!used(selected,article))){
-        refreshSerials(selectedArticle());return;
-      }
-      serial.value=selected;picked={cartonId:article.id,number:selected};
-    });
-    refreshSerials(selectedArticle());
+    const selectedArticle=articlePicker(body,type,context.getCartons,{initialId:container.cartonId,onChange:c=>picker?.articleChanged(c)});
+    const serial=field(body,'Seriennummer vom Etikett',container.number||'',{autocomplete:'off',maxlength:120});
+    picker=serialPicker(body,serial,selectedArticle,()=>job.kt,job.mode,{isUsed:used});
     const row=actions(body);
-    const values=()=>({typed:type.value.trim(),number:cleanLabelNumber(serial.value),picked});
+    const values=()=>({typed:type.value.trim(),number:cleanLabelNumber(serial.value),picked:picker.picked()});
     const save=async(_selected,entered=values(),options)=>{
       const {typed,number}=entered;
       if(!typed){type.focus?.();throw Error('Bitte zuerst den Containertyp eingeben.');}
       if(!number){serial.focus?.();throw Error('Bitte zuerst die Seriennummer vom Etikett eingeben.');}
-      if(number.length>120||/[\x00-\x1f\x7f]/.test(number)||/[\uD800-\uDFFF]/u.test(number)){
+      if(!validSerial(number)){
         serial.focus?.();throw Error('Die Seriennummer enthält ungültige Zeichen. Bitte direkt vom Etikett neu eintippen.');
       }
       await approve('write');
@@ -431,7 +476,7 @@ export function mountTrack(root, context) {
       if(entered.picked?.number===number &&
          (entered.picked.cartonId!==article?.id ||
           !warehouseContainerSerials(article,job.kt,job.mode).some(unit=>unit.number===number))){
-        refreshSerials(article);
+        picker.articleChanged(null);
         throw Error('Die Seriennummer ist in ZeroStock nicht mehr verfügbar. Bitte erneut auswählen.');
       }
       const candidates=matches.filter(c=>[c.name,articleCode(c)].includes(typed)&&(!article||c.id===article.id));
@@ -446,7 +491,7 @@ export function mountTrack(root, context) {
       return saveAndOpen(changed,options);
     };
     const ocrSuggestions=element('div','actions');row.append(ocrSuggestions);
-    button(row,'Etikett scannen',async()=>{await approve('write');ocrSuggestions.replaceChildren();const value=await context.scanSerial();valid();if(value){picked=null;serial.value=value;refreshSerials(selectedArticle());}});
+    button(row,'Etikett scannen',async()=>{await approve('write');ocrSuggestions.replaceChildren();const value=await context.scanSerial();valid();if(value)picker.manual(value);});
     button(row,'Schild per OCR lesen',async()=>{
       await approve('photos','write');ocrSuggestions.replaceChildren();
       const text=await media.recognizePlate();valid();
@@ -456,7 +501,7 @@ export function mountTrack(root, context) {
         notice.textContent='Kein eindeutiges Etikett erkannt. Kamera näher ans Schild halten oder Seriennummer manuell eingeben.';return;
       }
       if(candidates.length===1){
-        picked=null;serial.value=candidates[0];refreshSerials(selectedArticle());
+        picker.manual(candidates[0]);
         notice.textContent='Etikett erkannt. Seriennummer vor dem Übernehmen prüfen.';return;
       }
       notice.textContent='Mehrere Nummern erkannt. Bitte passende Seriennummer auswählen oder eingeben.';
@@ -468,7 +513,7 @@ export function mountTrack(root, context) {
       button(ocrSuggestions,'Erkannte Nummer einsetzen',async()=>{
         await approve('write');
         if(!candidates.includes(selection.value))throw Error('Zuerst eine erkannte Nummer auswählen.');
-        picked=null;serial.value=selection.value;refreshSerials(selectedArticle());ocrSuggestions.replaceChildren();
+        picker.manual(selection.value);ocrSuggestions.replaceChildren();
       });
     },{permit:'photos'});
     button(row,'Etikett übernehmen',()=>save());

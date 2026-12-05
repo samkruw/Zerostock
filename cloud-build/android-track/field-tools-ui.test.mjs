@@ -99,21 +99,27 @@ test('a five-digit label can be saved and photographed directly in the Android r
   }finally{view.unmount();}
 });
 
-async function fillReturn(view,order='ZRH00568',{pickType}={}){
-  await view.press('Retoure erfassen');
-  assert.equal(view.named('Return Number'),undefined);
+async function fillReturn(view,order='ZRH00568',{pickType,pickSerial,delivery=false}={}){
+  await view.press(delivery?'Lieferung erfassen':'Retoure erfassen');
+  for(const removed of ['Return Number','Order Number','Order','Zusatzarbeiten','Quick'])assert.equal(view.named(removed),undefined);
   const field=label=>{
     const name=view.named(label);assert(name,label);
     return view.root.query(e=>e.tagName==='label'&&e.children.includes(name)).children.at(-1);
   };
-  const stopped=field('Logger am Container gestoppt');
-  stopped.checked=true;stopped.listeners.change();
-  for(const [label,value] of [['KT-Nummer','KT0007'],['Order',order],['Containertyp','400'],
-    ['Zusatzarbeiten','Keine'],['Quick','Nein'],['Retourendatum','2026-12-04']])field(label).value=value;
+  if(!delivery){
+    const stopped=field('Logger am Container gestoppt');
+    stopped.checked=true;stopped.listeners.change();
+  }
+  for(const [label,value] of [['KT-Nummer','KT0007'],['Kunde',order],['Containertyp','400'],
+    [delivery?'Lieferdatum':'Retourendatum','2026-12-04']])field(label).value=value;
   if(pickType){
     field('Containertyp').value='';
     const picker=view.root.query(e=>e.attrs['aria-label']==='Containertyp aus ZeroStock');
     picker.value=pickType;picker.listeners.change();
+  }
+  if(pickSerial){
+    await view.press('Seriennummer aus ZeroStock wählen');
+    await view.press(pickSerial);
   }
   field('Anzahl Container').valueAsNumber=1;
   await view.root.query(e=>e.tagName==='form').listeners.submit({preventDefault(){}});
@@ -176,13 +182,16 @@ test('delivery can select type 400 and its available serial directly, without bo
     await view.press('KT0007 · 1 Vorgänge');
     await view.press('Lieferung · R001 · 1 Container');
     const select=name=>view.root.query(e=>e.attrs['aria-label']===name);
-    const type=select('Containertyp aus ZeroStock'),serial=select('Seriennummer aus ZeroStock');
+    const type=select('Containertyp aus ZeroStock');
     assert.deepEqual(type.children.map(x=>x.value),['','400','500']);
-    assert.deepEqual(serial.children.map(x=>x.value),['','0401','0403']);
+    await view.press('Seriennummer aus ZeroStock wählen');
+    assert(view.named('0401'));assert(view.named('0403'));assert(!view.named('0402'));assert(!view.named('0404'));
     type.value='500';type.listeners.change();
-    assert.deepEqual(serial.children.map(x=>x.value),['','0501']);
+    await view.press('Seriennummer aus ZeroStock wählen');
+    assert(view.named('0501'));assert(!view.named('0401'));
     type.value='400';type.listeners.change();
-    serial.value='0401';serial.listeners.change();
+    await view.press('Seriennummer aus ZeroStock wählen');
+    await view.press('0401');
     await view.press('Etikett übernehmen');
     assert.equal(view.saved[0].containers[0].number,'0401');
     assert.equal(view.saved[0].containers[0].type,'400');
@@ -197,5 +206,20 @@ test('the return creation form writes the selected ZeroStock article without nee
     await fillReturn(view,'new-order',{pickType:'pilot-400'});
     assert.equal(view.saved[0].containers[0].type,'400');
     assert.equal(view.saved[0].containers[0].cartonId,'pilot-400');
+  }finally{view.unmount();}
+});
+
+test('new delivery only asks for customer and takes the first serial from the main form',async()=>{
+  const view=setup({stockArticles:[{id:'pilot-400',article:'400',name:'Pilot Container 400',kind:'container',
+    containerUnits:{a:{number:'0401',status:'in',reference:'KT00235'}}}]});
+  try{
+    await new Promise(setImmediate);
+    await fillReturn(view,'Testkunde',{pickType:'pilot-400',pickSerial:'0401',delivery:true});
+    assert.equal(view.saved[0].deliveryMeta.order,'Testkunde');
+    assert.equal(view.saved[0].deliveryMeta.additionalWork,undefined);
+    assert.equal(view.saved[0].deliveryMeta.quick,undefined);
+    assert.equal(view.saved[0].containers[0].number,'0401');
+    assert.equal(view.saved[0].containers[0].cartonId,'pilot-400');
+    assert.ok(view.named('Lieferung · 04.12.2026'));
   }finally{view.unmount();}
 });

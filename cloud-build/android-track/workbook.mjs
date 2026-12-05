@@ -10,7 +10,7 @@ function file(name, document) {
   return {name, data:utf8.encode('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+document)};
 }
 
-// Same columns and in/out semantics as buildExcelText() in ContainerTrack.
+// Keep the existing in/out semantics and omit unused fields from new exports.
 // References are typed as inline strings, preserving leading zeros and literal formula-like text.
 export function createWorkbook(job) {
   const delivery = job.mode === 'delivery';
@@ -18,8 +18,8 @@ export function createWorkbook(job) {
   const containers = job.containers ?? [];
   const values = [formatOperationDate(jobDate(job)), delivery ? 'OUT' : 'IN',
     job.kt ?? (delivery ? meta.zrh : job.reference), meta.order, containers.length,
-    meta.additionalWork, containers.map(c=>c.number).join(', '), meta.quick];
-  const headings = ['Datum','In/Out','KT','Order','Quantity','additional Work','Container Number','Quick'];
+    containers.map(c=>c.number).join(', ')];
+  const headings = ['Datum','In/Out','KT','Kunde','Anzahl','Seriennummern'];
   const rows = [headings,values].map((row,i) => '<row r="'+(i+1)+'">'+row.map((value,j) => {
     const ref = String.fromCharCode(65+j)+(i+1);
     if (typeof value === 'number') return '<c r="'+ref+'"><v>'+value+'</v></c>';
