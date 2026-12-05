@@ -17,8 +17,12 @@
 
 ## Grenzen und Freigabekriterien
 
-- Die pilotseitige Geräteprüfung für Container Track schützt nicht automatisch den direkten ZeroStock-Zugriff auf Firebase. Vor Produktivstart ist eine explizite Entscheidung nötig, ob die PWA buchen soll oder Android der einzige Weg für Schreibzugriffe ist. Die PWA wird nicht ohne Auftrag abgeschaltet.
+- Die pilotseitige Geräteprüfung für Container Track schützt nicht automatisch den direkten ZeroStock-Zugriff auf Firebase. Die PWA soll ebenfalls buchen können, mit demselben Benutzerkonto und separater erstmaliger Browserfreigabe. Beide Clients müssen vor der Umstellung über den freigegebenen Buchungsdienst schreiben. Die Produktivregeln sollen direkte Lager-Schreibzugriffe sperren.
 - Wir unterscheiden Anmeldung, aktive Rolle und Gerätefreigabe. Der Server prüft jede Container-Track-Anfrage unabhängig vom Client. Kein Admin-Schlüssel in APK, Webseite oder Test-Workflow. Start nur mit eindeutigem Produktionsprojekt, festen erlaubten Endpunkten und minimalen Serverberechtigungen.
 - Im isolierten Staging prüfen: korrektes Passwort auf unbekanntem Gerät, abgelaufene und widerrufene Freigabe, Rechtewechsel, direkter Datenbankzugriff, Wiederholung einer Buchung, Offline-Verhalten und Android-Installation ohne Play Store. Bei einer Offline-Sitzung können bereits auf dem Gerät gespeicherte Daten nicht sofort über das Netz gesperrt werden.
 - Nach Sicherheitschecks: zwei freigegebene Testgeräte, ein nicht freigegebenes Gerät, leere Startdaten und genau eine Ein- und Ausbuchung je Vorgang prüfen. Danach Freigabe zum Umstellen einholen.
 - Der GitHub-Preflight führt die vorhandenen Gateway-Tests und Firebase-Regeltests mit lokalen Testdaten aus. Er enthält keine Produktivverbindung, keinen QR-/Code-Freigabedienst und keinen automatischen Rollout. Ein grüner Lauf ersetzt nicht die Auslieferungsfreigabe.
+
+## Stand Browserbuchung
+
+Im Vorbereitungszweig gibt es einen Prüfer für einen aktiven Mitarbeiter mit freigegebenem Browser sowie eine einmalige, zeitlich begrenzte Freigabe für die exakten Buchungsdaten. Separat gibt es einen Entwurf der Regeln, die Lagerbuchungen ausschliesslich über den Server zulassen. Beides wird mit Testdaten geprüft. Noch offen: Anmelde- und Freigabeoberfläche, Ausgabe und atomarer Verbrauch der Freigabe im Buchungsdienst, Umstellung der tatsächlichen PWA- und Android-Schreibpfade und Prüfung im Staging. Bis dahin die Kandidatenregeln weder im bestehenden noch im neuen Firebase-Projekt aktivieren.

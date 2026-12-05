@@ -33,6 +33,7 @@ jobs:
           node --experimental-sqlite --test \
             cloud-build/track-gateway/pilot-device.test.mjs \
             cloud-build/track-gateway/service.test.mjs \
-            cloud-build/track-gateway/worker.test.mjs
+            cloud-build/track-gateway/worker.test.mjs \
+            cloud-build/track-gateway/browser-booking-policy.test.mjs
   database-rules:
     uses: ./.github/workflows/database-rules.yml
