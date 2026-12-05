@@ -70,6 +70,12 @@ try {
   }
   if (androidTrack) {
     fs.cpSync(path.join(cloud,'device-access'),path.join(destination,'device-access'),{recursive:true});
+    if(fs.existsSync(path.join(cloud,'field-lab'))) {
+      fs.cpSync(path.join(cloud,'field-lab'),path.join(destination,'field-lab'),{recursive:true});
+      fs.cpSync(path.join(cloud,'track-gateway'),path.join(destination,'track-gateway'),{recursive:true,filter:name=>!name.includes('node_modules')});
+      fs.mkdirSync(path.join(destination,'overrides/src'),{recursive:true});
+      fs.cpSync(path.join(cloud,'overrides/src'),path.join(destination,'overrides/src'),{recursive:true});
+    }
     fs.cpSync(path.join(cloud,'android-track'),path.join(destination,'android-track'),{recursive:true});
     fs.copyFileSync(path.join(cloud,'stage-android.mjs'),path.join(destination,'scripts/stage-android.mjs'));
     pkg.scripts['track:android']='node scripts/stage-android.mjs';

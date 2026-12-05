@@ -1,0 +1,17 @@
+<!doctype html><html lang="de-CH"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="app-version" content="6.0.0-beta.18"><title>ZeroStock Testlabor</title>
+<style>
+:root{--rail:#12332b;--ink:#172c24;--muted:#4e655a;--line:#c3d3cb;--brand:#155c41;--paper:#eef4f0;color:var(--ink);background:var(--paper);font:16px/1.5 system-ui,sans-serif}
+body{margin:0;padding:max(1rem,env(safe-area-inset-top)) 1rem max(1rem,env(safe-area-inset-bottom));}main{max-width:52rem;margin:auto}
+h1,h2,h3,p{margin:.45em 0}.lab-banner,.panel,.result,.instruction{padding:1rem;margin-bottom:.8rem;border:1px solid var(--line);border-radius:12px;background:white}
+.lab-banner{color:white;background:var(--rail)}.note,.muted{color:var(--muted)}.lab-banner .note{color:white}
+button,select,input,textarea{padding:.55rem .7rem;border:1px solid #80968a;border-radius:7px;background:#fff;color:var(--ink);font:inherit;max-width:100%;box-sizing:border-box}
+button{cursor:pointer}.primary{color:white;background:var(--brand)}button:disabled{opacity:.55;cursor:default}label{display:grid;gap:.25rem;margin:.5rem 0}
+.actions,.row,.toolbar{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.55rem 0}.grid,.formgrid{display:grid;gap:.55rem}.ph{margin-bottom:.55rem}
+img,video{max-width:100%}li{margin:.3rem 0}[hidden]{display:none!important}
+</style></head><body><main>
+<header class="lab-banner"><small>SEPARATE ANDROID-TEST-APP · OFFLINE</small><h1>ZeroStock Testlabor</h1>
+<p class="note">Nur Daten auf diesem Gerät. Keine Anmeldung, keine Cloud und keine Verbindung zum Arbeitsbestand.</p>
+<p id="testStock" role="status"></p><details><summary>So testest du</summary><p>Lieferung mit Typ 400 und Seriennummer 0400 anlegen und ausbuchen. Danach eine Retoure für die neue Nummer 0401 erfassen, fotografieren und einbuchen. Fotos lassen sich über Android teilen.</p></details></header>
+<section id="containerTrackView" aria-label="Container Track im Testlabor"></section>
+</main><script src="./container-track.js"></script></body></html>
