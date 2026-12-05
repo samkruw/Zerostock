@@ -7,15 +7,15 @@
 body{font:1rem/1.55 system-ui,sans-serif;background:#edf4ef;color:#172c23;margin:0;padding:1rem}
 main{box-sizing:border-box;margin:8vh auto;max-width:33rem;background:white;padding:clamp(1rem,4vw,2rem);border:1px solid #becfc5;border-radius:1rem}
 h1{font-size:1.7rem;margin:.2rem 0}h2{font-size:1.3rem}form label{display:block;margin-top:.75rem}
-input,button{box-sizing:border-box;font:inherit;padding:.62rem;border-radius:.5rem}
-input{width:100%;border:1px solid #687d70}button{border:1px solid #365545;color:#173d2a;background:white;cursor:pointer;margin:.75rem .5rem 0 0}
+input,select,button{box-sizing:border-box;font:inherit;padding:.62rem;border-radius:.5rem}
+input,select{width:100%;border:1px solid #687d70}button{border:1px solid #365545;color:#173d2a;background:white;cursor:pointer;margin:.75rem .5rem 0 0}
 button.primary{background:#1a583a;color:white}button:disabled{opacity:.65;cursor:default}
 .device-approval-content strong{display:block;font-size:1.4rem;margin-top:.75rem}
 </style>
 <main>
   <small>ZEROSTOCK / PILOT</small>
   <h1>Browser freigeben</h1>
-  <p>Melde dich mit deinem ZeroStock-Pilotkonto an. Diese Seite prüft nur den Browserzugang; Lagerbuchungen sind hier noch nicht aktiv.</p>
+  <p>Melde dich mit deinem ZeroStock-Pilotkonto an. Buchungen auf dieser Seite betreffen nur den Übungsartikel. Dein echter Bestand bleibt unverändert.</p>
   <p id="status" role="status">Anmeldung wird geladen …</p>
   <form id="login" hidden>
     <label for="email">E-Mail</label><input id="email" type="email" autocomplete="username" required>
@@ -26,6 +26,17 @@ button.primary{background:#1a583a;color:white}button:disabled{opacity:.65;cursor
   <section id="approved" hidden>
     <h2>Dieser Browser ist freigegeben.</h2>
     <p>Die Freigabe bleibt in diesem Browserprofil gespeichert. Wenn du die Websitedaten löschst, brauchst du eine neue Freigabe.</p>
+    <hr>
+    <h2>Übungsartikel TEST-400</h2>
+    <p>Testbestand: <strong id="stock">–</strong> Stück</p>
+    <p id="stockStatus" role="status"></p>
+    <form id="stockForm">
+      <label for="stockType">Bewegung</label>
+      <select id="stockType"><option value="in">Eingang</option><option value="out">Abgang</option><option value="shrink">Schwund</option></select>
+      <label for="stockQty">Menge</label><input id="stockQty" type="number" min="1" max="1000" step="1" value="1" required>
+      <button id="stockSubmit" class="primary" type="submit" disabled>Testbuchung ausführen</button>
+    </form>
+    <button id="stockRefresh" type="button">Testbestand aktualisieren</button>
     <button id="recheck" type="button">Freigabe erneut prüfen</button>
   </section>
   <div id="session" hidden><button id="logout" type="button">Abmelden</button></div>

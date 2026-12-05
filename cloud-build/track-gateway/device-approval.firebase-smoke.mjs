@@ -1,5 +1,8 @@
+import {createBrowserStockService} from './browser-stock-service.mjs';
+import {bookingProofBytes} from './browser-booking-policy.mjs';
 import {createRestTrackRepository} from './worker-firebase.mjs';
 // Run ONLY with the standalone Auth/RTDB demo configuration, never a live host.
+import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createHash,webcrypto,randomUUID,generateKeyPairSync,sign} from 'node:crypto';
@@ -107,6 +110,29 @@ test('real demo email login, new browser request, atomic admin approval and devi
   },{accessPilot:true});
   await rest.transact(state=>{assert.equal(state.users[admin.uid].role,'admin');state.devices[legacyId].active=false;});
   assert.equal((await db.ref('containerTrack/pilotDevices/'+legacyId+'/active').get()).val(),false);
+  // Keep the existing carton's value and priority in the same pilot root and
+  // check that a live browser enrollment permits only the separate test stock.
+  const browserId=deviceEnrollmentKey(admin.uid,adminKey.deviceId);
+  await db.ref('containerTrack/deviceApproval/browserDevices/'+browserId).set({
+    uid:admin.uid,deviceId:adminKey.deviceId,active:true,platform:'browser',publicKey:adminKey.publicKey});
+  const stock=createBrowserStockService({projectId,verifyIdToken:async token=>auth.verifyIdToken(token,true),repository:rest});
+  const body=JSON.stringify({type:'in',qty:2,operationId:randomUUID()});
+  const browser=async(action,challenge)=>stock({idToken:await admin.getIdToken(),
+    message:JSON.stringify({action,body,browserId:adminKey.deviceId,challengeId:challenge?.challengeId}),
+    signature:challenge?await adminKey.sign(bookingProofBytes(challenge)):undefined});
+  assert.equal((await browser('commit',await browser('prepare'))).stock,2);
+  assert.equal((await browser('commit',await browser('prepare'))).status,'duplicate');
+  assert.equal((await db.ref('browserStockPilot/stock').get()).val(),2);
+  const pilotRules=await readFile(new URL('../../docs/pilot-database.rules.json',import.meta.url),'utf8');
+  const rulesUpdate=await fetch(localDatabase+'/.settings/rules.json?ns='+projectId,{method:'PUT',
+    headers:{Authorization:'Bearer owner','Content-Type':'application/json'},body:pilotRules});
+  assert.equal(rulesUpdate.status,200);
+  const protectedPath=new URL(localDatabase+'/browserStockPilot/stock.json');
+  protectedPath.searchParams.set('ns',projectId);protectedPath.searchParams.set('auth',await admin.getIdToken());
+  const readStock=await fetch(protectedPath);
+  assert([401,403].includes(readStock.status),'expected direct read denial');
+  const writeStock=await fetch(protectedPath,{method:'PUT',headers:{'Content-Type':'application/json'},body:'999'});
+  assert([401,403].includes(writeStock.status),'expected direct write denial');
   const carton=await db.ref('cartons/C').get();
   assert.deepEqual(carton.val(),{stock:8});assert.equal(carton.getPriority(),4);
 });

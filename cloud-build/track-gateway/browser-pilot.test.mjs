@@ -11,7 +11,7 @@ import {createBrowserApprovalClient} from '../device-access/browser-approval-cli
 const projectId='zerostock-v6-pilot-sk26',android='https://localhost';
 const origin='https://zerostock-v6-pilot-sk26.blackwhitereligion.workers.dev';
 const env={TRACK_PROJECT_ID:projectId,TRACK_BROWSER_API_KEY:'AIzaTestOnlyAAAAAAAAAAAAAAAABC123'};
-test('browser pilot is opt-in, pinned to the pilot origin, and serves no stock app',async()=>{
+test('browser pilot is opt-in, pinned to the pilot origin, and shows the isolated practice article',async()=>{
   const r=(path,config=env,domain=origin)=>browserPilotResponse(new Request(domain+path),config);
   assert.equal(r('/browser-pilot/',{}).status,404);
   assert.equal(r('/browser-pilot/',{...env,TRACK_PROJECT_ID:'another-project'}).status,404);
@@ -21,7 +21,7 @@ test('browser pilot is opt-in, pinned to the pilot origin, and serves no stock a
   const page=r('/browser-pilot/');
   assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
   assert.equal(page.headers.get('cache-control'),'no-store');
-  assert.match(await page.text(),/Lagerbuchungen sind hier noch nicht aktiv/);
+  assert.match(await page.text(),/Dein echter Bestand bleibt unverändert/);
   assert.deepEqual(Object.keys(await r('/browser-pilot/config.json',{...env,TRACK_SERVICE_KEY:'undisclosed'}).json()).sort(),['apiKey','projectId']);
   assert.match(r('/browser-pilot/browser-identity.mjs').headers.get('content-type'),/javascript/);
   assert.equal(r('/track'),null);

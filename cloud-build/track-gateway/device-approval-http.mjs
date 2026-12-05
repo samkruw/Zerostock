@@ -1,6 +1,6 @@
 // Opt-in endpoint adapter for the new environment; never mixed into /track.
 // Configure exact HTTPS origins. Origin is not an authentication method.
-export function createApprovalHttpHandler({execute,allowedOrigins}){
+export function createApprovalHttpHandler({execute,allowedOrigins,pathname='/device-approvals'}){
   if(typeof execute!=='function'||!Array.isArray(allowedOrigins)||!allowedOrigins.length)throw Error('Approval HTTP not configured.');
   const origins=new Set(allowedOrigins.map(value=>{
     const url=new URL(value);
@@ -11,7 +11,7 @@ export function createApprovalHttpHandler({execute,allowedOrigins}){
     const headers=new Headers({'Cache-Control':'no-store','Content-Type':'application/json','Vary':'Origin','X-Content-Type-Options':'nosniff'});
     const respond=(status,body=null)=>new Response(body===null?null:JSON.stringify(body),{status,headers});
     const origin=request.headers.get('origin');
-    if(new URL(request.url).pathname!=='/device-approvals')return respond(404);
+    if(new URL(request.url).pathname!==pathname)return respond(404);
     if(!origins.has(origin))return respond(403);
     headers.set('Access-Control-Allow-Origin',origin);
     headers.set('Access-Control-Allow-Methods','POST');
