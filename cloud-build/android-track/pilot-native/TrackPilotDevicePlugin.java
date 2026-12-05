@@ -54,6 +54,7 @@ public class TrackPilotDevicePlugin extends Plugin {
         try {
             byte[] key = entry(true).getCertificate().getPublicKey().getEncoded();
             JSObject result = new JSObject();
+            result.put("deviceLabel", android.os.Build.MODEL);
             result.put("deviceId", b64(MessageDigest.getInstance("SHA-256").digest(key)));
             result.put("publicKey", b64(key));
             call.resolve(result);
@@ -67,8 +68,11 @@ public class TrackPilotDevicePlugin extends Plugin {
         String payload = call.getString("payload", "");
         try {
             byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
-            if (bytes.length == 0 || bytes.length > 665600 ||
-                !payload.startsWith("[\"zerostock.track.pilot.v1\",")) throw new SecurityException();
+            boolean track = payload.startsWith("[\"zerostock.track.pilot.v1\",");
+            boolean approval = payload.startsWith("[\"zerostock.device-approval.v1\",");
+            if (bytes.length == 0 || !(track && bytes.length <= 665600 || approval && bytes.length <= 24500)) {
+                throw new SecurityException();
+            }
             KeyStore.PrivateKeyEntry identity = entry(false);
             Signature signer = Signature.getInstance("SHA256withECDSA");
             signer.initSign(identity.getPrivateKey());

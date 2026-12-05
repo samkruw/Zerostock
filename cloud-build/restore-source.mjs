@@ -69,6 +69,7 @@ try {
     pkg.scripts['test:all']+=' && npm run test:offline-articles';
   }
   if (androidTrack) {
+    fs.cpSync(path.join(cloud,'device-access'),path.join(destination,'device-access'),{recursive:true});
     fs.cpSync(path.join(cloud,'android-track'),path.join(destination,'android-track'),{recursive:true});
     fs.copyFileSync(path.join(cloud,'stage-android.mjs'),path.join(destination,'scripts/stage-android.mjs'));
     pkg.scripts['track:android']='node scripts/stage-android.mjs';

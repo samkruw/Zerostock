@@ -1,3 +1,4 @@
+import {pilotApprovalState} from './pilot-approval-repository.mjs';
 import {createPrivateKey,createPublicKey,sign,verify} from 'node:crypto';
 import {fail,validId} from './policy.mjs';
 import {pilotServerConfiguration} from './pilot-device.mjs';
@@ -25,17 +26,20 @@ async function boundedJson(response,limit){
   return JSON.parse(Buffer.concat(chunks,size).toString('utf8'));
 }
 
-export function createRestTrackRepository(rtdb){
+export function createRestTrackRepository(rtdb,{accessPilot=false}={}){
+  const path=accessPilot?'':'containerTrack';
+  const options=accessPilot?{exportFormat:true}:{};
+  const limit=accessPilot?2*maxState:maxState;
   return {async transact(work){
     for(let n=0;n<4;n++){
-      const current=await rtdb('containerTrack',{method:'GET',headers:{'X-Firebase-ETag':'true'}});
+      const current=await rtdb(path,{...options,method:'GET',headers:{'X-Firebase-ETag':'true'}});
       const etag=current.headers.get('etag');
       if(!current.ok||!etag)fail(503,'Database unavailable');
-      const state=(await boundedJson(current,maxState))??{};
+      const state=(await boundedJson(current,limit))??{};
       if(typeof state!=='object'||Array.isArray(state))fail(503,'Malformed pilot state');
-      const value=work(state), body=JSON.stringify(state);
-      if(Buffer.byteLength(body)>maxState)fail(503,'Pilot data limit');
-      const write=await rtdb('containerTrack',{method:'PUT',headers:{'If-Match':etag,'Content-Type':'application/json'},body});
+      const value=accessPilot?pilotApprovalState(state,work):work(state), body=JSON.stringify(state);
+      if(Buffer.byteLength(body)>limit)fail(503,'Pilot data limit');
+      const write=await rtdb(path,{method:'PUT',headers:{'If-Match':etag,'Content-Type':'application/json'},body});
       void write.body?.cancel().catch(()=>{});
       if(write.ok)return value;
       if(write.status!==412)fail(503,'Database unavailable');
@@ -119,10 +123,10 @@ export function createWorkerFirebase(env,{request=fetch,now=Date.now}={}){
     return {uid};
   }
 
-  async function rtdb(path,{method='GET',headers={},body}={}){
+  async function rtdb(path,{method='GET',headers={},body,exportFormat=false}={}){
     const requestHeaders=new Headers(headers);
     requestHeaders.set('Authorization','Bearer '+await accessToken());
-    return http(databaseURL+path+'.json',{method,headers:requestHeaders,body});
+    return http(databaseURL+path+'.json'+(exportFormat?'?format=export':''),{method,headers:requestHeaders,body});
   }
 
   return {projectId,verifyIdToken,readProfile:async uid=>{
@@ -130,5 +134,5 @@ export function createWorkerFirebase(env,{request=fetch,now=Date.now}={}){
     if(!res.ok)fail(503,'Profile unavailable');
     const profile=await boundedJson(res,32768);
     return profile?.active===true?profile:null;
-  },repository:createRestTrackRepository(rtdb)};
+  },repository:createRestTrackRepository(rtdb),approvalRepository:createRestTrackRepository(rtdb,{accessPilot:true})};
 }

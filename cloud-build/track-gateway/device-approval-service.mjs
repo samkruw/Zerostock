@@ -44,7 +44,7 @@ function signatureIsValid(key,platform,payload,encoded){
 // The adapter verifies current Firebase identity and makes a single atomic
 // transaction across profiles, device approvals, audit and replay records.
 // No public route, live storage binding or bootstrap bypass is created here.
-export function createDeviceApprovalService({projectId,verifyIdToken,repository,now=Date.now}){
+export function createDeviceApprovalService({projectId,verifyIdToken,repository,now=Date.now,allowedPlatforms=['android','browser']}){
   if(typeof projectId!=='string'||!/^[a-z][a-z0-9-]{4,62}$/.test(projectId))throw Error('Missing device approval project.');
   return async function execute({idToken,message,signature}){
     if(typeof idToken!=='string'||!idToken||idToken.length>16000||typeof message!=='string'||
@@ -63,7 +63,7 @@ export function createDeviceApprovalService({projectId,verifyIdToken,repository,
       let identity=device||pending;
       if(e.action==='request'&&!identity){
         const label=e.input.label;
-        if(!['android','browser'].includes(e.input.platform)||typeof label!=='string'||!label.trim()||
+        if(!allowedPlatforms.includes(e.input.platform)||typeof label!=='string'||!label.trim()||
            label.length>60||/[\p{Cc}\p{Cf}]/u.test(label))fail(400,'Ungültige Gerätebezeichnung.');
         identity={uid,deviceId:e.deviceId,publicKey:e.input.publicKey,platform:e.input.platform,label:label.trim()};
       }

@@ -1,3 +1,4 @@
+import {createRestTrackRepository} from './worker-firebase.mjs';
 // Run ONLY with the standalone Auth/RTDB demo configuration, never a live host.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
@@ -93,4 +94,19 @@ test('real demo email login, new browser request, atomic admin approval and devi
   await assert.rejects(user.status(),{status:401});
   assert.equal((await root.child('devices/'+candidate+'/active').get()).val(),false);
   assert.equal((await db.ref('cartons').get()).exists(),false);
+  await db.ref('cartons/C').setWithPriority({stock:8},4);
+  const apple=await key();
+  const legacyId=deviceEnrollmentKey(admin.uid,apple.deviceId);
+  await db.ref('users/'+admin.uid).set({name:'Pilot Admin',role:'admin',active:true});
+  await db.ref('containerTrack/pilotDevices/'+legacyId).set({uid:admin.uid,publicKey:apple.publicKey,active:true});
+  const rest=createRestTrackRepository(async (path,options)=>{
+    const url=new URL(localDatabase+'/'+path+'.json');
+    url.searchParams.set('ns',projectId);
+    if(options.exportFormat)url.searchParams.set('format','export');
+    return fetch(url,{method:options.method,body:options.body,headers:{...options.headers,Authorization:'Bearer owner'}});
+  },{accessPilot:true});
+  await rest.transact(state=>{assert.equal(state.users[admin.uid].role,'admin');state.devices[legacyId].active=false;});
+  assert.equal((await db.ref('containerTrack/pilotDevices/'+legacyId+'/active').get()).val(),false);
+  const carton=await db.ref('cartons/C').get();
+  assert.deepEqual(carton.val(),{stock:8});assert.equal(carton.getPriority(),4);
 });

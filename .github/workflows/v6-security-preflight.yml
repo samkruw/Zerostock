@@ -37,6 +37,7 @@ jobs:
             cloud-build/track-gateway/worker.test.mjs \
             cloud-build/track-gateway/browser-booking-policy.test.mjs \
             cloud-build/track-gateway/device-approval-service.test.mjs \
+            cloud-build/track-gateway/pilot-approval-repository.test.mjs \
             cloud-build/device-access/approval-ui.test.mjs
   database-rules:
     uses: ./.github/workflows/database-rules.yml

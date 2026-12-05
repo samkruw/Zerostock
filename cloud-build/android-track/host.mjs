@@ -1,3 +1,5 @@
+import {createPilotApprovalClient} from './pilot-approval-client.mjs';
+import {attachZeroStockDeviceAccess} from '../device-access/approval-ui.mjs';
 import {formatOperationDate,jobDate} from './job-date.mjs';
 import {canBookReturn, canBookDelivery, returnMovementId, returnTarget} from './return-stock.mjs';
 import { mountTrack } from './ui.mjs';
@@ -39,6 +41,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
   const config = __ZEROSTOCK_TRACK_CONFIG__;
   const getUser = () => shell.state().firebase?.auth?.currentUser;
   const gateway = createGatewayClient({getUser,endpoint:config.endpoint,cloudProjectNumber:config.cloudProjectNumber,pilotProjectId:config.pilotProjectId});
+  const approvalClient=createPilotApprovalClient({getUser,endpoint:config.endpoint,pilotProjectId:config.pilotProjectId});
   let session, statusRevision=0;
   const planRef=document.getElementById('planRef');
   const planStatus=document.createElement('div');
@@ -84,6 +87,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
     closeView(s);
     clearTimeout(s.expiry);
     s.adminCleanup?.();
+    s.approvalCleanup?.();
     s.media?.dispose?.();
   }
   function status(message, retry) {
@@ -251,6 +255,13 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
       };
       s.store = createTrackStore({uid:s.uid,can:s.can,isCurrent:s.isCurrent,gateway,localDetails:Boolean(config.pilotProjectId)});
       s.media = createMedia({uid:s.uid,isCurrent:s.isCurrent,approve:s.approve});
+      if(approvalClient){
+        s.approvalCleanup=attachZeroStockDeviceAccess({client:approvalClient,
+          getProfile:()=>s.isCurrent()?{uid:s.uid,role:shell.state().user?.role,active:shell.state().user?.active!==false}:null,
+          device:{get approved(){return s.can('read');},label:'Android',platform:'android'},
+          confirmRevoke:row=>window.confirm('Gerät «'+row.label+'» von '+row.user+' sperren?'),
+          onApproved:()=>authorize(s)});
+      }
       if (user.role === 'admin') s.adminCleanup = attachGrantEditor({gateway,getUser,getProfile:()=>shell.state().user,getUsers:()=>shell.state().users});
       authorize(s);
     }
