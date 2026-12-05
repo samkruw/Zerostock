@@ -1,0 +1,129 @@
+import {createHash,randomInt,randomUUID,verify} from 'node:crypto';
+import {pilotPublicKey} from './pilot-device.mjs';
+import {fail,validId} from './policy.mjs';
+
+const domain='zerostock.device-approval.v1';
+const keyFormat=/^[A-Za-z0-9_-]{43}$/;
+const signatureFormat=/^[A-Za-z0-9_-]{86,108}$/;
+const actions=new Set(['request','status','list','approve','revoke']);
+const requestMs=15*60*1000;
+const proofMs=90000;
+const hash=value=>createHash('sha256').update(value).digest('hex');
+export const deviceEnrollmentKey=(uid,deviceId)=>hash(uid+'\n'+deviceId);
+export const approvalProofPayload=(projectId,uid,idToken,message)=>JSON.stringify([domain,projectId,uid,idToken,message]);
+const own=(map,key)=>map&&Object.hasOwn(map,key)?map[key]:undefined;
+const staff=profile=>profile?.active===true&&['admin','employee'].includes(profile.role);
+const requireStaff=profile=>{if(!staff(profile))fail(403,'Kein aktives Mitarbeiterkonto.');};
+const requestView=(entry,profile)=>({requestId:entry.requestId,user:String(profile?.name||'Mitarbeiter').slice(0,100),
+  label:entry.label,platform:entry.platform,code:entry.code,expiresAt:entry.expiresAt});
+const deviceView=(entry,profile)=>({id:deviceEnrollmentKey(entry.uid,entry.deviceId),user:String(profile?.name||'Mitarbeiter').slice(0,100),
+  label:entry.label,platform:entry.platform,approvedAt:entry.approvedAt});
+
+function publicKey(identity,deviceId){
+  try{const value=pilotPublicKey(identity.publicKey);if(value.id===deviceId)return value.key;}catch{}
+  fail(403,'Gerätenachweis ungültig.');
+}
+function parse(message,clock){
+  let e;
+  try{e=JSON.parse(message);}catch{fail(400,'Ungültige Anfrage.');}
+  if(!e||!actions.has(e.action)||!e.input||typeof e.input!=='object'||Array.isArray(e.input)||
+     typeof e.deviceId!=='string'||!keyFormat.test(e.deviceId)||
+     !Number.isSafeInteger(e.issuedAt)||e.issuedAt>clock+10000||e.issuedAt<clock-proofMs)fail(403,'Ungültige oder abgelaufene Anfrage.');
+  validId(e.nonce);
+  return e;
+}
+function signatureIsValid(key,platform,payload,encoded){
+  try{
+    const sig=Buffer.from(encoded,'base64url');
+    if(sig.toString('base64url')!==encoded)return false;
+    const options=platform==='browser'?{key,dsaEncoding:'ieee-p1363'}:key;
+    return verify('sha256',Buffer.from(payload),options,sig);
+  }catch{return false;}
+}
+
+// The adapter verifies current Firebase identity and makes a single atomic
+// transaction across profiles, device approvals, audit and replay records.
+// No public route, live storage binding or bootstrap bypass is created here.
+export function createDeviceApprovalService({projectId,verifyIdToken,repository,now=Date.now}){
+  if(typeof projectId!=='string'||!/^[a-z][a-z0-9-]{4,62}$/.test(projectId))throw Error('Missing device approval project.');
+  return async function execute({idToken,message,signature}){
+    if(typeof idToken!=='string'||!idToken||idToken.length>16000||typeof message!=='string'||
+      Buffer.byteLength(message)>4096||typeof signature!=='string'||!signatureFormat.test(signature))fail(400,'Ungültiger Gerätenachweis.');
+    const uid=validId((await verifyIdToken(idToken)).uid),time=now(),e=parse(message,time);
+    const enrollmentId=deviceEnrollmentKey(uid,e.deviceId),nonceKey=hash(uid+'\n'+e.nonce),executionId=randomUUID();
+    const requestId=randomUUID(),code=String(randomInt(0,1000000)).padStart(6,'0');
+    const payload=approvalProofPayload(projectId,uid,idToken,message);
+    return repository.transact(state=>{
+      const profile=own(state.users,uid);requireStaff(profile);
+      state.devices??={};state.openDeviceRequests??={};state.deviceApprovalNonces??={};state.deviceApprovalAudit??={};
+      const device=own(state.devices,enrollmentId),pending=own(state.openDeviceRequests,enrollmentId);
+      const approvalStatus=device?.active===true?'approved':device?.active===false?'revoked':null;
+      const adminAction=['list','approve','revoke'].includes(e.action);
+      if(adminAction&&(profile.role!=='admin'||approvalStatus!=='approved'))fail(403,'Freigegebenes Admin-Gerät erforderlich.');
+      let identity=device||pending;
+      if(e.action==='request'&&!identity){
+        const label=e.input.label;
+        if(!['android','browser'].includes(e.input.platform)||typeof label!=='string'||!label.trim()||
+           label.length>60||/[\p{Cc}\p{Cf}]/u.test(label))fail(400,'Ungültige Gerätebezeichnung.');
+        identity={uid,deviceId:e.deviceId,publicKey:e.input.publicKey,platform:e.input.platform,label:label.trim()};
+      }
+      if(!identity||identity.uid!==uid||identity.deviceId!==e.deviceId||
+         !signatureIsValid(publicKey(identity,e.deviceId),identity.platform,payload,signature)) fail(403,'Gerätenachweis ungültig.');
+      const nonces=state.deviceApprovalNonces;
+      for(const [k,v] of Object.entries(nonces))if(v.expiresAt<=time)delete nonces[k];
+      if(own(nonces,nonceKey)&&nonces[nonceKey].owner!==executionId)fail(409,'Anfrage bereits verwendet.');
+      if(!own(nonces,nonceKey)&&Object.keys(nonces).length>=10000)fail(429,'Zu viele Anfragen.');
+      nonces[nonceKey]={expiresAt:time+proofMs+10000,owner:executionId};
+      for(const [k,v] of Object.entries(state.openDeviceRequests))if(v.expiresAt<=time)delete state.openDeviceRequests[k];
+      if(e.action==='request'||e.action==='status'){
+        if(approvalStatus)return {status:approvalStatus};
+        if(pending&&pending.expiresAt>time)return {status:'pending',code:pending.code,expiresAt:pending.expiresAt};
+        if(e.action==='status')return {status:'not-requested'};
+        const open=Object.values(state.openDeviceRequests);
+        if(open.length>=300||open.filter(row=>row.uid===uid).length>=2)fail(429,'Zu viele offene Freigabeanfragen.');
+        state.openDeviceRequests[enrollmentId]={...identity,requestId,code,expiresAt:time+requestMs};
+        return {status:'pending',code,expiresAt:time+requestMs};
+      }
+      if(e.action==='list'){
+        const requests=Object.values(state.openDeviceRequests)
+          .filter(row=>staff(own(state.users,row.uid))).sort((a,b)=>a.expiresAt-b.expiresAt)
+          .map(row=>requestView(row,own(state.users,row.uid)));
+        const devices=Object.values(state.devices).filter(row=>row.active===true)
+          .map(row=>deviceView(row,own(state.users,row.uid)));
+        if(devices.length>500)fail(429,'Geräteliste überschreitet das erlaubte Limit.');
+        return {requests,devices};
+      }
+      if(e.action==='approve'){
+        const targetRequest=validId(e.input.requestId);
+        const match=Object.entries(state.openDeviceRequests).find(([,row])=>row.requestId===targetRequest);
+        if(!match)fail(409,'Freigabeanfrage nicht mehr offen.');
+        const [targetId,target]=match;
+        requireStaff(own(state.users,target.uid));
+        if(targetId!==deviceEnrollmentKey(target.uid,target.deviceId)||own(state.devices,targetId))fail(409,'Gerät ist bereits erfasst.');
+        if(Object.keys(state.devices).length>=500)fail(429,'Gerätelimit erreicht.');
+        state.devices[targetId]={uid:target.uid,deviceId:target.deviceId,publicKey:target.publicKey,
+          label:target.label,platform:target.platform,active:true,approvedAt:time,approvedBy:uid};
+        delete state.openDeviceRequests[targetId];
+        audit(state,{action:'approve',targetId,uid,time,executionId});
+        return {status:'approved'};
+      }
+      const targetId=e.input.id;
+      if(typeof targetId!=='string'||!/^[a-f0-9]{64}$/.test(targetId)||own(state.devices,targetId)?.active!==true)fail(409,'Gerät ist nicht freigegeben.');
+      const otherAdmin=Object.entries(state.devices).some(([key,row])=>key!==targetId&&row.active===true&&
+        staff(own(state.users,row.uid))&&own(state.users,row.uid).role==='admin');
+      if(!otherAdmin)fail(409,'Letztes freigegebenes Admin-Gerät kann nicht gesperrt werden.');
+      state.devices[targetId]={...state.devices[targetId],active:false,revokedAt:time,revokedBy:uid};
+      audit(state,{action:'revoke',targetId,uid,time,executionId});
+      return {status:'revoked'};
+    });
+  };
+}
+function audit(state,entry){
+  const events=state.deviceApprovalAudit,entries=Object.entries(events);
+  if(entries.length>=1000){
+    entries.sort(([,a],[,b])=>a.time-b.time);
+    for(const [key] of entries.slice(0,entries.length-999))delete events[key];
+  }
+  const {executionId,...event}=entry;
+  events[executionId]=event;
+}

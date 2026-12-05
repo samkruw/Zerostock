@@ -19,7 +19,7 @@ test('candidate rules keep warehouse reads but deny direct writes and protect br
       users:{admin:{role:'admin',active:true},staff:{role:'employee',active:true},
         customer:{role:'customer',active:true},disabled:{role:'employee',active:false}},
       cartons:{C:{id:'C',article:'400',name:'Container',location:'L1',stock:8,warn:2,min:0}},
-      approvedBrowsers:{fixture:{active:true}},browserChallenges:{fixture:{expiresAt:100}}
+      devices:{fixture:{active:true}},browserChallenges:{fixture:{expiresAt:100}}
     }));
     for(const uid of ['admin','staff']){
       const db=env.authenticatedContext(uid).database();
@@ -28,8 +28,8 @@ test('candidate rules keep warehouse reads but deny direct writes and protect br
       await assertFails(set(ref(db,'movements/test'),{userId:uid,cartonId:'C',article:'400',type:'out',qty:1,stockAfter:7}));
       await assertFails(set(ref(db,'customerSummary/test'),{count:7}));
       await assertFails(update(ref(db),{'cartons/C/stock':7,'movements/test':{qty:1}}));
-      await assertFails(get(ref(db,'approvedBrowsers')));
-      await assertFails(set(ref(db,'approvedBrowsers/fixture'),{active:false}));
+      await assertFails(get(ref(db,'devices')));
+      await assertFails(set(ref(db,'devices/fixture'),{active:false}));
       await assertFails(get(ref(db,'browserChallenges')));
       await assertFails(set(ref(db,'browserChallenges/fixture'),{expiresAt:200}));
     }

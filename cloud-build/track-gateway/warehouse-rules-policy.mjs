@@ -13,7 +13,7 @@ export function warehouseGatewayOnlyRules(original) {
     if(!rules[name]||typeof rules[name]!=='object')throw Error('Missing warehouse rules: '+name);
     closeWrites(rules[name]);rules[name]['.write']=false;
   }
-  for(const name of ['approvedBrowsers','browserChallenges']){
+  for(const name of ['devices','browserChallenges','openDeviceRequests','deviceApprovalNonces','deviceApprovalAudit']){
     if(Object.hasOwn(rules,name))throw Error('Unexpected existing approval rules: '+name);
     rules[name]={'.read':false,'.write':false};
   }

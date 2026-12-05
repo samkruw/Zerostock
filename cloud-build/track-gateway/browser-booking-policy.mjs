@@ -1,5 +1,6 @@
 import {createHash,randomBytes,verify} from 'node:crypto';
 import {pilotPublicKey} from './pilot-device.mjs';
+import {deviceEnrollmentKey} from './device-approval-service.mjs';
 
 const domain='zerostock.warehouse.browser.v1';
 const fingerprint=/^[A-Za-z0-9_-]{43}$/;
@@ -7,7 +8,7 @@ const sigFormat=/^[A-Za-z0-9_-]{86}$/;
 const safeUid=/^[A-Za-z0-9_-]{1,128}$/;
 const isIssuer=value=>typeof value==='string' && /^[a-z][a-z0-9-]{4,62}$/.test(value);
 const hash=value=>createHash('sha256').update(value).digest('base64url');
-const keyFor=(uid,browserId)=>hash(uid+'\n'+browserId);
+const keyFor=deviceEnrollmentKey;
 const denied=()=>{const e=new Error('Browserbuchung nicht erlaubt.');e.status=403;throw e;};
 function own(object,key){return object && Object.hasOwn(object,key)?object[key]:undefined;}
 
@@ -42,8 +43,8 @@ export function authorizeBrowserBooking({state,projectId,actorUid,body,proof,now
   if(typeof browserId!=='string'||!fingerprint.test(browserId)||
      typeof challengeId!=='string'||!fingerprint.test(challengeId)||
      typeof signature!=='string'||!sigFormat.test(signature))denied();
-  const approval=own(state?.approvedBrowsers,keyFor(actorUid,browserId));
-  if(approval?.active!==true||approval.uid!==actorUid||approval.browserId!==browserId)denied();
+  const approval=own(state?.devices,keyFor(actorUid,browserId));
+  if(approval?.active!==true||approval.uid!==actorUid||approval.deviceId!==browserId||approval.platform!=='browser')denied();
   const challenge=own(state?.browserChallenges,challengeId);
   if(!challenge||challenge.usedAt!==undefined||challenge.projectId!==projectId||
      challenge.uid!==actorUid||challenge.browserId!==browserId||challenge.challengeId!==challengeId||

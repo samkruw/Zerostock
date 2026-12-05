@@ -9,6 +9,7 @@ on:
       - .github/workflows/v6-security-preflight.yml
       - .github/workflows/database-rules.yml
       - cloud-build/android-track/**
+      - cloud-build/device-access/**
       - cloud-build/track-gateway/**
       - cloud-build/rules-tests/**
       - cloud-build/overrides/database.rules.json
@@ -34,6 +35,8 @@ jobs:
             cloud-build/track-gateway/pilot-device.test.mjs \
             cloud-build/track-gateway/service.test.mjs \
             cloud-build/track-gateway/worker.test.mjs \
-            cloud-build/track-gateway/browser-booking-policy.test.mjs
+            cloud-build/track-gateway/browser-booking-policy.test.mjs \
+            cloud-build/track-gateway/device-approval-service.test.mjs \
+            cloud-build/device-access/approval-ui.test.mjs
   database-rules:
     uses: ./.github/workflows/database-rules.yml

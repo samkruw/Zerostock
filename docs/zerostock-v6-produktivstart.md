@@ -11,7 +11,7 @@
 
 1. Der Admin legt ein persönliches Konto mit passender Rolle an. Keine automatische Freigabe für neu erstellte oder unbekannte Konten.
 2. Ein Mitarbeiter installiert die APK und meldet sich mit E-Mail und Passwort an. Das Android-Gerät erzeugt seinen privaten Schlüssel im Android Keystore. Kein Schlüssel und keine Serveradresse muss von Hand auf dem Handy eingetragen werden.
-3. Ein bereits berechtigter Admin prüft die Person und das angezeigte Gerät und lässt dieses einmalig zu. Geplant: einfache Freigabe mit einem kurzlebigen, einzeln einlösbaren Code, gebunden an das Konto und seinen Geräteschlüssel. Kein automatischer Zugriff allein aufgrund des Codes oder des Passworts.
+3. Ein bereits berechtigter Admin prüft die Person und das angezeigte Gerät und lässt dieses einmalig zu. Unter «Mehr → Benutzer & Geräte» sieht der Admin Konto, Gerät und kurzen Prüfcode. Der Mitarbeiter zeigt den identischen Code, der Admin bestätigt per Tipp. Anfragen laufen nach 15 Minuten ab. Der Code dient nur zum Abgleichen, nicht als Anmeldung oder Schlüssel.
 4. Weitere Logins auf demselben Gerät benötigen keine neue Genehmigung, solange Schlüssel und Freigabe gültig sind. Neue Geräte oder verlorene App-Schlüssel benötigen eine neue Freigabe. Verlorene Geräte lassen sich unabhängig vom Konto sperren.
 5. Die Produktionsadministration braucht eine dokumentierte Erstfreigabe und einen Wiederherstellungsweg. GitHub-, Cloudflare- und Google-Administrationskonten mit zweitem Faktor schützen. Fotos bleiben lokal; bei Geräteverlust sind lokale Fotos nicht per Serversperre löschbar.
 
@@ -21,8 +21,12 @@
 - Wir unterscheiden Anmeldung, aktive Rolle und Gerätefreigabe. Der Server prüft jede Container-Track-Anfrage unabhängig vom Client. Kein Admin-Schlüssel in APK, Webseite oder Test-Workflow. Start nur mit eindeutigem Produktionsprojekt, festen erlaubten Endpunkten und minimalen Serverberechtigungen.
 - Im isolierten Staging prüfen: korrektes Passwort auf unbekanntem Gerät, abgelaufene und widerrufene Freigabe, Rechtewechsel, direkter Datenbankzugriff, Wiederholung einer Buchung, Offline-Verhalten und Android-Installation ohne Play Store. Bei einer Offline-Sitzung können bereits auf dem Gerät gespeicherte Daten nicht sofort über das Netz gesperrt werden.
 - Nach Sicherheitschecks: zwei freigegebene Testgeräte, ein nicht freigegebenes Gerät, leere Startdaten und genau eine Ein- und Ausbuchung je Vorgang prüfen. Danach Freigabe zum Umstellen einholen.
-- Der GitHub-Preflight führt die vorhandenen Gateway-Tests und Firebase-Regeltests mit lokalen Testdaten aus. Er enthält keine Produktivverbindung, keinen QR-/Code-Freigabedienst und keinen automatischen Rollout. Ein grüner Lauf ersetzt nicht die Auslieferungsfreigabe.
+- Der GitHub-Preflight führt die vorhandenen Gateway-Tests und Firebase-Regeltests mit lokalen Testdaten aus. Er enthält keine Produktivverbindung, keinen produktiv angebundenen Freigabedienst und keinen automatischen Rollout. Ein grüner Lauf ersetzt nicht die Auslieferungsfreigabe.
 
 ## Stand Browserbuchung
 
 Im Vorbereitungszweig gibt es einen Prüfer für einen aktiven Mitarbeiter mit freigegebenem Browser sowie eine einmalige, zeitlich begrenzte Freigabe für die exakten Buchungsdaten. Separat gibt es einen Entwurf der Regeln, die Lagerbuchungen ausschliesslich über den Server zulassen. Beides wird mit Testdaten geprüft. Noch offen: Anmelde- und Freigabeoberfläche, Ausgabe und atomarer Verbrauch der Freigabe im Buchungsdienst, Umstellung der tatsächlichen PWA- und Android-Schreibpfade und Prüfung im Staging. Bis dahin die Kandidatenregeln weder im bestehenden noch im neuen Firebase-Projekt aktivieren.
+
+## Stand Gerätefreigabe
+
+Der Vorbereitungszweig enthält das Menü, die Antragssicht mit automatischer Statusabfrage, den konfigurierbaren HTTP-Adapter und den serverseitigen Ablauf. Nur ein aktives Admin-Konto auf einem bereits freigegebenen Gerät kann bestätigen oder sperren. Die Sperre nutzt denselben Gerätedatensatz wie der Prüfer für Browserbuchungen. Das letzte Admin-Gerät wird nicht versehentlich ausgesperrt. Die Tests verknüpfen Oberfläche, Client und Server gegen Testdaten. Die Anbindung an produktive Authentifizierung, Schlüsselverwaltung und Storage-Transaktion sowie die Aktivierung im gebauten Client stehen aus. Keine Produktivänderung, kein Piloten-Update.
