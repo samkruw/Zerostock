@@ -8,14 +8,15 @@ const result=await build({
     build.onResolve({filter:/^@capacitor\//},args=>({path:args.path,namespace:'test-native'}));
     build.onLoad({filter:/.*/,namespace:'test-native'},()=>({contents:`
       export const Capacitor={getPlatform:()=> 'android'};
-      export const registerPlugin=()=>({});
+      export const registerPlugin=name=>{
+        if(name!=='TrackMedia')throw Error('Unexpected plugin');
+        return {shareAttachments:a=>globalThis.shareTest.share(a)};
+      };
       export const Directory={Data:'DATA',Cache:'CACHE'};
       export const Filesystem={
         readFile:a=>globalThis.shareTest.readFile(a),
-        writeFile:a=>globalThis.shareTest.writeFile(a),
-        getUri:a=>globalThis.shareTest.getUri(a)
+        writeFile:a=>globalThis.shareTest.writeFile(a)
       };
-      export const Share={share:a=>globalThis.shareTest.share(a)};
       export const LocalNotifications={};
     `}));
   }}]
@@ -28,7 +29,6 @@ function setup(){
   globalThis.shareTest={
     readFile:async()=>({data:Buffer.from('jpeg-photo').toString('base64')}),
     writeFile:async value=>calls.writes.push(value),
-    getUri:async value=>({uri:'content://test/'+value.path}),
     share:async value=>calls.shares.push(value)
   };
   return {calls,media:createMedia({uid:'test',isCurrent:()=>true,approve:async p=>calls.permissions.push(p)})};
@@ -40,7 +40,8 @@ test('photos-only Share passes numbered JPG attachments and KT context to mail c
   assert(calls.writes[0].path.endsWith('/01-0003-01.jpg'));
   assert.equal(Buffer.from(calls.writes[0].data,'base64').toString(),'jpeg-photo');
   assert.equal(calls.shares.length,1);
-  assert.equal(calls.shares[0].files.length,1);
+  assert.deepEqual(calls.shares[0].files,calls.writes.map(v=>v.path));
+  assert.equal(calls.writes[0].directory,'CACHE');
   assert.equal(calls.shares[0].dialogTitle,'Fotos per E-Mail teilen');
   assert(calls.shares[0].text.includes('KT0007'));
   assert(calls.permissions.includes('export')&&calls.permissions.includes('photos'));
@@ -89,4 +90,11 @@ test('photos with a top-level synced content hash resolve only inside the signed
   const photo={type:'image/jpeg',contentHash:'a'.repeat(64)};
   await media.exportJob({...job,containers:[{number:'0003',photos:{content:photo}}]},{includeWorkbook:false});
   assert.deepEqual(calls,['container-track/test/photos/'+'a'.repeat(64)+'.jpg']);
+});
+
+test('a missing local photo does not open a text-only share',async()=>{
+  const {calls,media}=setup();
+  globalThis.shareTest.readFile=async()=>{throw Error('not local');};
+  await assert.rejects(media.exportJob(job,{includeWorkbook:false}),/nicht gespeichert/);
+  assert.equal(calls.shares.length,0);
 });

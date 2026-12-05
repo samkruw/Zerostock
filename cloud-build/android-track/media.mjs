@@ -1,6 +1,5 @@
 import {Capacitor,registerPlugin} from '@capacitor/core';
 import {Filesystem,Directory} from '@capacitor/filesystem';
-import {Share} from '@capacitor/share';
 import {LocalNotifications} from '@capacitor/local-notifications';
 import {createWorkbook} from './workbook.mjs';
 import {galleryEntries} from './workflow.mjs';
@@ -74,7 +73,7 @@ export function createMedia({uid,isCurrent,approve}){
         current();const path=root+'/'+name;
         const data=await base64(blob);await permit('export');
         await Filesystem.writeFile({path,directory:Directory.Cache,data,recursive:true});
-        const result=await Filesystem.getUri({path,directory:Directory.Cache});files.push(result.uri);
+        files.push(path);
       }
       if(asArchive){
         await attachment(await createJobArchive(job,read),component(job.kt)+'.zip');
@@ -87,7 +86,7 @@ export function createMedia({uid,isCurrent,approve}){
       await permit('export');
       if(!files.length)throw Error('Keine Fotos zum Teilen vorhanden.');
       const dialogTitle=asArchive?'ZIP-Archiv teilen':includeWorkbook?'Auftrag teilen':'Fotos per E-Mail teilen';
-      await Share.share({title:job.kt,text:'Container Track · '+job.kt+' · '+job.reference,files,dialogTitle});
+      await native.shareAttachments({title:job.kt,text:'Container Track · '+job.kt+' · '+job.reference,files,dialogTitle});
     },
     async scheduleLogger(timer){
       await permit('write');
