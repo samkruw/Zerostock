@@ -2,7 +2,7 @@ name: ZeroStock V6 security preflight
 
 on:
   push:
-    branches: [feat/v6-production-readiness, feat/v6-browser-approval, feat/v6-browser-stock]
+    branches: [feat/v6-production-readiness, feat/v6-browser-approval, feat/v6-browser-stock, feat/v6-warehouse-staging]
   pull_request:
     branches: [feat/v6-pilot-kt-sync, feat/v6-production-readiness]
     paths:
@@ -37,6 +37,7 @@ jobs:
             cloud-build/track-gateway/pilot-device.test.mjs \
             cloud-build/track-gateway/service.test.mjs \
             cloud-build/track-gateway/worker.test.mjs \
+            cloud-build/track-gateway/browser-warehouse.test.mjs \
             cloud-build/track-gateway/browser-stock.test.mjs \
             cloud-build/track-gateway/browser-pilot.test.mjs \
             cloud-build/track-gateway/browser-booking-policy.test.mjs \
@@ -89,3 +90,4 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check --target "$RUNNER_TEMP/browser-qa" playwright==1.56.0
           PYTHONPATH="$RUNNER_TEMP/browser-qa" python .github/scripts/browser-approval-qa.py
+          ZS_WAREHOUSE_QA=1 PYTHONPATH="$RUNNER_TEMP/browser-qa" python .github/scripts/browser-approval-qa.py

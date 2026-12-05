@@ -1,3 +1,5 @@
+import {createStagedWarehouseService} from './browser-warehouse-service.mjs';
+import {warehouseGatewayOnlyRules} from './warehouse-rules-policy.mjs';
 import {createBrowserStockService} from './browser-stock-service.mjs';
 import {bookingProofBytes} from './browser-booking-policy.mjs';
 import {createRestTrackRepository} from './worker-firebase.mjs';
@@ -133,6 +135,22 @@ test('real demo email login, new browser request, atomic admin approval and devi
   assert([401,403].includes(readStock.status),'expected direct read denial');
   const writeStock=await fetch(protectedPath,{method:'PUT',headers:{'Content-Type':'application/json'},body:'999'});
   assert([401,403].includes(writeStock.status),'expected direct write denial');
+  const strictRules=await fetch(localDatabase+'/.settings/rules.json?ns='+projectId,{method:'PUT',
+    headers:{Authorization:'Bearer owner','Content-Type':'application/json'},body:JSON.stringify(warehouseGatewayOnlyRules(JSON.parse(pilotRules)))});
+  assert.equal(strictRules.status,200);
+  await db.ref('cartons/BOX').set({id:'BOX',article:'001',name:'Karton',kind:'carton',location:'TEST',stock:4,warn:1,min:0});
+  const stage=createStagedWarehouseService({projectId,verifyIdToken:async token=>auth.verifyIdToken(token,true),repository:rest});
+  const stageBody=JSON.stringify({articleId:'BOX',type:'out',qty:1,operationId:randomUUID()});
+  const stageCall=async(action,challenge)=>stage({idToken:await admin.getIdToken(),
+    message:JSON.stringify({action,body:stageBody,browserId:adminKey.deviceId,challengeId:challenge?.challengeId}),
+    signature:challenge?await adminKey.sign(bookingProofBytes(challenge)):undefined});
+  const receipt=await stageCall('commit',await stageCall('prepare'));
+  assert.equal(receipt.stock,3);
+  assert.equal((await db.ref('movements/'+receipt.movementId+'/stockAfter').get()).val(),3);
+  const protectedCarton=new URL(localDatabase+'/cartons/BOX/stock.json');
+  protectedCarton.searchParams.set('ns',projectId);protectedCarton.searchParams.set('auth',await admin.getIdToken());
+  const directCarton=await fetch(protectedCarton,{method:'PUT',headers:{'Content-Type':'application/json'},body:'999'});
+  assert([401,403].includes(directCarton.status),'expected direct writing denied under staging rules');
   const carton=await db.ref('cartons/C').get();
   assert.deepEqual(carton.val(),{stock:8});assert.equal(carton.getPriority(),4);
 });

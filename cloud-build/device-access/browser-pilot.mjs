@@ -2,6 +2,7 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/12.17.1/firebase
 import {initializeAuth,browserSessionPersistence,onAuthStateChanged,signInWithEmailAndPassword,signOut} from 'https://www.gstatic.com/firebasejs/12.17.1/firebase-auth.js';
 import {createBrowserApprovalClient} from './browser-approval-client.mjs';
 import {createBrowserStockClient} from './browser-stock-client.mjs';
+import {mountWarehouseStaging} from './browser-warehouse-staging.mjs';
 import {mountDeviceRequest} from './approval-ui.mjs';
 
 const by=id=>document.getElementById(id);
@@ -72,7 +73,13 @@ try{
       const refresh=()=>location.reload();
       by('recheck').onclick=refresh;
       mounted=mountDeviceRequest(panel,{client,platform:'browser',checkOnMount:true,isCurrent:()=>Boolean(getUser()),
-        onApproved:()=>{panel.hidden=true;result.hidden=false;mountStock(getUser);}});
+        onApproved:()=>{
+          panel.hidden=true;result.hidden=false;
+          const warehouse=by('warehousePanel');
+          warehouse.hidden=config.warehouseStaging!==true;by('exercisePanel').hidden=!warehouse.hidden;
+          if(warehouse.hidden)mountStock(getUser);
+          else mountWarehouseStaging({doc:document,root:warehouse,projectId:config.projectId,getUser});
+        }});
     }catch{status.textContent='Die Freigabe benötigt einen Browser mit sicherem lokalem Speicher.';}
   },()=>{status.textContent='Die Anmeldung konnte nicht geprüft werden.';});
   form.addEventListener('submit',async e=>{
