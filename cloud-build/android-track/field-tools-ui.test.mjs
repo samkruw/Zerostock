@@ -223,3 +223,36 @@ test('new delivery only asks for customer and takes the first serial from the ma
     assert.ok(view.named('Lieferung · 04.12.2026'));
   }finally{view.unmount();}
 });
+
+test('tapping Vorgang anlegen explains missing data and then saves once',async()=>{
+  const view=setup();try{
+    await new Promise(setImmediate);
+    await view.press('Lieferung erfassen');
+    const form=view.root.query(e=>e.tagName==='form');
+    const submit=view.named('Vorgang anlegen');
+    assert(form.noValidate);
+    const click=()=>submit.listeners.click({preventDefault(){}});
+    const field=name=>{
+      const label=view.named(name);
+      return view.root.query(e=>e.tagName==='label'&&e.children.includes(label)).children.at(-1);
+    };
+    await click();assert(form.query(e=>e.textContent==='Bitte die KT-Nummer eingeben.'));
+    field('KT-Nummer').value='KT00155';
+    await click();assert(form.query(e=>e.textContent==='Bitte den Kunden eingeben.'));
+    field('Kunde').value='Testkunde';field('Containertyp').value='400';
+    field('Lieferdatum').value='2026-12-04';field('Anzahl Container').valueAsNumber=1;
+    await Promise.all([click(),click()]);
+    assert.equal(view.saved.length,1);
+    assert(view.named('Vorgang angelegt.'));
+  }finally{view.unmount();}
+});
+
+test('tapping the return submit without logger confirmation explains the requirement',async()=>{
+  const view=setup();try{
+    await new Promise(setImmediate);
+    await view.press('Retoure erfassen');
+    await view.named('Vorgang anlegen').listeners.click({preventDefault(){}});
+    assert(view.named('Bitte bestätigen: Logger am Container gestoppt.'));
+    assert.equal(view.saved.length,0);
+  }finally{view.unmount();}
+});

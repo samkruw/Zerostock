@@ -1,5 +1,5 @@
 import {isImportedJob,isReadOnlyImportedJob} from './migration.mjs';
-import {datedJobKey,datedJobId,matchingDatedJob,operationDateAt,jobDate,formatOperationDate} from './job-date.mjs';
+import {datedJobKey,datedJobId,matchingDatedJob,operationDateAt,jobDate,formatOperationDate,validOperationDate} from './job-date.mjs';
 import {startJob, stepsForMode, containerComplete, captureAllowed, galleryEntries, mayExport} from './workflow.mjs';
 import {canBookReturn, returnMovementId, returnTarget, matchesReturnMovement} from './return-stock.mjs';
 import {normalizeKT, warehouseLinks, warehouseContainerArticles, warehouseContainerSerials} from './model.mjs';
@@ -173,11 +173,11 @@ export function mountTrack(root, context) {
     }
     valid();
   }
-  async function run(action) {
+  async function run(action,errorTarget=notice) {
     if (busy || !live) return;
     busy=true; root.setAttribute('aria-busy','true'); notice.textContent='';
     try {await action();}
-    catch(error) {if(live) notice.textContent=message(error);}
+    catch(error) {if(live) errorTarget.textContent=message(error);}
     finally {busy=false;if(live)root.removeAttribute('aria-busy');}
   }
   function button(parent,text,action,options={}) {
@@ -281,15 +281,14 @@ export function mountTrack(root, context) {
   async function setup(mode,preset='') {
     await approve('write');const body=page(mode==='return'?'Retoure erfassen':'Lieferung erfassen');
     back(body,preset?()=>openOrder(preset):overview);
-    const form=element('form','formgrid');body.append(form);
+    const form=element('form','formgrid');form.noValidate=true;body.append(form);
     const inputs={};
     const stopped=mode==='return'?field(form,'Logger am Container gestoppt','',{type:'checkbox',required:'required'}):null;
     let loggerStoppedAt=null;
     const confirmFields=element('fieldset','formgrid');
-    confirmFields.disabled=!!stopped;form.append(confirmFields);
+    form.append(confirmFields);
     stopped?.addEventListener('change',()=>{
       loggerStoppedAt=stopped.checked?Date.now():null;
-      confirmFields.disabled=!stopped.checked;
     });
     let setupArticle,setupSerial;
     for(const [name,text,value] of [
@@ -306,11 +305,25 @@ export function mountTrack(root, context) {
     const firstSerial=field(confirmFields,'Seriennummer für den ersten Container (optional)','',{autocomplete:'off',maxlength:120});
     setupSerial=serialPicker(confirmFields,firstSerial,setupArticle,()=>inputs.kt.value,mode);
     inputs.kt.addEventListener('input',()=>setupSerial.articleChanged(null));
-    const submit=element('button','btn primary','Vorgang anlegen');submit.type='submit';confirmFields.append(submit);
-    form.addEventListener('submit',e=>{e.preventDefault();return run(async()=>{
-      await approve('write');
+    const feedback=element('p','note');feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
+    const submit=element('button','btn primary','Vorgang anlegen');submit.type='submit';form.append(submit,feedback);
+    async function saveForm(e){
+      e.preventDefault();
+      if(submit.disabled)return;
+      if(busy){feedback.textContent='Bitte warte, bis der laufende Schritt abgeschlossen ist.';return;}
+      submit.disabled=true;
+      feedback.textContent='Vorgang wird geprüft …';
+      try {return await run(async()=>{
       const input=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value.trim()]));
+      if(stopped&&!stopped.checked)throw Error('Bitte bestätigen: Logger am Container gestoppt.');
+      if(!input.kt)throw Error('Bitte die KT-Nummer eingeben.');
       input.kt=normalizeKT(input.kt);
+      if(!input.order)throw Error('Bitte den Kunden eingeben.');
+      if(!input.type)throw Error('Bitte den Containertyp auswählen oder eingeben.');
+      if(!validOperationDate(input.operationDate))throw Error('Bitte ein gültiges Datum wählen.');
+      if(!Number.isInteger(count.valueAsNumber)||count.valueAsNumber<1||count.valueAsNumber>50)
+        throw Error('Bitte eine Anzahl zwischen 1 und 50 eingeben.');
+      await approve('write');
       // Same stored fields as before; customer replaces the separately entered reference.
       input.reference=input.order;
       const key=datedJobKey(input.kt,mode,input.operationDate,input.reference);
@@ -339,13 +352,19 @@ export function mountTrack(root, context) {
         newJob.containers[0].number=number;
       }
       try{
+        feedback.textContent='Vorgang wird gespeichert …';
         const saved=await store.saveJob(input.kt,newJob,{expectedRevision:0});await openJob(saved.jobId);
+        notice.textContent='Vorgang angelegt.';
       }catch(e){
         const duplicate=await store.getJob(jobId);
         if(!duplicate)throw e;
         await openDuplicate(duplicate);
       }
-    });});
+      },feedback);}
+      finally {submit.disabled=false;}
+    }
+    submit.addEventListener('click',saveForm);
+    form.addEventListener('submit',saveForm);
   }
   async function openJob(id, selectedIndex) {
     await approve('read');
