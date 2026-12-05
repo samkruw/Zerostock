@@ -17,6 +17,6 @@ export function createApprovalClient({projectId,getUser,identity,sign,send,now=D
     current();
     return result;
   }
-  return {list:()=>call('list'),request:input=>call('request',input),status:()=>call('status'),
+  return {list:()=>call('list'),request:input=>call('request',input),status:(input)=>call('status',input),
     approve:requestId=>call('approve',{requestId}),revoke:id=>call('revoke',{id})};
 }

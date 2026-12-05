@@ -1,3 +1,4 @@
+import {browserPilotResponse,browserPilotOrigin} from './browser-pilot-http.mjs';
 import {createDeviceApprovalService} from './device-approval-service.mjs';
 import {createApprovalHttpHandler} from './device-approval-http.mjs';
 import {createPilotDeviceVerifier} from './pilot-device.mjs';
@@ -8,12 +9,14 @@ import {createWorkerHandler} from './worker-http.mjs';
 let gateway,approval,last;
 export default {
   fetch(request,env){
+    const page=browserPilotResponse(request,env);if(page)return page;
     if(last!==env||!gateway){
       let execute,approve;
-      approval=createApprovalHttpHandler({allowedOrigins:['https://localhost'],execute:input=>{
+      const browser=browserPilotOrigin(env);
+      approval=createApprovalHttpHandler({allowedOrigins:['https://localhost',...(browser?[browser]:[])],execute:input=>{
         if(!approve){const fb=createWorkerFirebase(env);approve=createDeviceApprovalService({
-          projectId:fb.projectId,verifyIdToken:fb.verifyIdToken,repository:fb.approvalRepository,allowedPlatforms:['android']});}
-        return approve(input);
+          projectId:fb.projectId,verifyIdToken:fb.verifyIdToken,repository:fb.approvalRepository,allowedPlatforms:browser?['android','browser']:['android']});}
+        return approve({...input,platform:input.origin===browser?'browser':'android'});
       }});
       gateway=createWorkerHandler(input=>{
         if(!execute){

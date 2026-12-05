@@ -57,7 +57,7 @@ export function mountAdminDevices(root,{client,confirmRevoke}){
   const ready=run();
   return {ready,dispose(){disposed=true;root.replaceChildren();}};
 }
-export function mountDeviceRequest(root,{client,label,platform:devicePlatform,isCurrent=()=>true,onApproved=()=>{},pollMs=5000,schedule=setTimeout,cancel=clearTimeout}){
+export function mountDeviceRequest(root,{client,label,platform:devicePlatform,isCurrent=()=>true,onApproved=()=>{},pollMs=5000,checkOnMount=false,schedule=setTimeout,cancel=clearTimeout}){
   const doc=root.ownerDocument,{live,content}=header(doc,root,'Gerät freigeben','Bitte einen Admin, das neue Gerät in ZeroStock freizugeben.');
   let disposed=false,busy=false,timer,expiresAt=0;
   const request=button(doc,content,'Freigabe anfragen',()=>run(true),true);
@@ -89,7 +89,8 @@ export function mountDeviceRequest(root,{client,label,platform:devicePlatform,is
       }
     }finally{busy=false;if(!disposed)request.disabled=Boolean(timer);}
   }
-  return {dispose(){disposed=true;stop();root.replaceChildren();}};
+  const ready=checkOnMount?run(false):Promise.resolve();
+  return {ready,dispose(){disposed=true;stop();root.replaceChildren();}};
 }
 
 // App adapter: mount on the existing ZeroStock "Mehr" page after a configured

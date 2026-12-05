@@ -46,7 +46,7 @@ function signatureIsValid(key,platform,payload,encoded){
 // No public route, live storage binding or bootstrap bypass is created here.
 export function createDeviceApprovalService({projectId,verifyIdToken,repository,now=Date.now,allowedPlatforms=['android','browser']}){
   if(typeof projectId!=='string'||!/^[a-z][a-z0-9-]{4,62}$/.test(projectId))throw Error('Missing device approval project.');
-  return async function execute({idToken,message,signature}){
+  return async function execute({idToken,message,signature,platform}){
     if(typeof idToken!=='string'||!idToken||idToken.length>16000||typeof message!=='string'||
       Buffer.byteLength(message)>4096||typeof signature!=='string'||!signatureFormat.test(signature))fail(400,'Ungültiger Gerätenachweis.');
     const uid=validId((await verifyIdToken(idToken)).uid),time=now(),e=parse(message,time);
@@ -61,13 +61,19 @@ export function createDeviceApprovalService({projectId,verifyIdToken,repository,
       const adminAction=['list','approve','revoke'].includes(e.action);
       if(adminAction&&(profile.role!=='admin'||approvalStatus!=='approved'))fail(403,'Freigegebenes Admin-Gerät erforderlich.');
       let identity=device||pending;
+      if(adminAction&&platform==='browser')fail(403,'Pilotverwaltung nur auf dem Admin-Handy.');
+      if(!identity && e.action==='status' && platform==='browser' && typeof e.input.publicKey==='string'){
+        const candidate={publicKey:e.input.publicKey};
+        if(!signatureIsValid(publicKey(candidate,e.deviceId),'browser',payload,signature))fail(403,'Gerätenachweis ungültig.');
+        return {status:'not-requested'};
+      }
       if(e.action==='request'&&!identity){
         const label=e.input.label;
-        if(!allowedPlatforms.includes(e.input.platform)||typeof label!=='string'||!label.trim()||
+        if(!allowedPlatforms.includes(e.input.platform)||(platform&&platform!==e.input.platform)||typeof label!=='string'||!label.trim()||
            label.length>60||/[\p{Cc}\p{Cf}]/u.test(label))fail(400,'Ungültige Gerätebezeichnung.');
         identity={uid,deviceId:e.deviceId,publicKey:e.input.publicKey,platform:e.input.platform,label:label.trim()};
       }
-      if(!identity||identity.uid!==uid||identity.deviceId!==e.deviceId||
+      if(!identity||(platform&&identity.platform!==platform)||identity.uid!==uid||identity.deviceId!==e.deviceId||
          !signatureIsValid(publicKey(identity,e.deviceId),identity.platform,payload,signature)) fail(403,'Gerätenachweis ungültig.');
       const nonces=state.deviceApprovalNonces;
       for(const [k,v] of Object.entries(nonces))if(v.expiresAt<=time)delete nonces[k];
@@ -109,7 +115,7 @@ export function createDeviceApprovalService({projectId,verifyIdToken,repository,
       }
       const targetId=e.input.id;
       if(typeof targetId!=='string'||!/^[a-f0-9]{64}$/.test(targetId)||own(state.devices,targetId)?.active!==true)fail(409,'Gerät ist nicht freigegeben.');
-      const otherAdmin=Object.entries(state.devices).some(([key,row])=>key!==targetId&&row.active===true&&
+      const otherAdmin=Object.entries(state.devices).some(([key,row])=>key!==targetId&&row.active===true&&(!platform||platform!=='android'||row.platform==='android')&&
         staff(own(state.users,row.uid))&&own(state.users,row.uid).role==='admin');
       if(!otherAdmin)fail(409,'Letztes freigegebenes Admin-Gerät kann nicht gesperrt werden.');
       state.devices[targetId]={...state.devices[targetId],active:false,revokedAt:time,revokedBy:uid};

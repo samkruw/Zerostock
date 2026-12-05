@@ -2,12 +2,13 @@ name: ZeroStock V6 security preflight
 
 on:
   push:
-    branches: [feat/v6-production-readiness]
+    branches: [feat/v6-production-readiness, feat/v6-browser-approval]
   pull_request:
     branches: [feat/v6-pilot-kt-sync, feat/v6-production-readiness]
     paths:
       - .github/workflows/v6-security-preflight.yml
       - .github/workflows/database-rules.yml
+      - .github/scripts/browser-approval-qa.py
       - cloud-build/android-track/**
       - cloud-build/device-access/**
       - cloud-build/track-gateway/**
@@ -31,10 +32,12 @@ jobs:
           node-version: '22'
       - name: Test server authorization and device revocation with fixtures
         run: |
+          node cloud-build/track-gateway/generate-browser-pilot-assets.mjs --check
           node --experimental-sqlite --test \
             cloud-build/track-gateway/pilot-device.test.mjs \
             cloud-build/track-gateway/service.test.mjs \
             cloud-build/track-gateway/worker.test.mjs \
+            cloud-build/track-gateway/browser-pilot.test.mjs \
             cloud-build/track-gateway/browser-booking-policy.test.mjs \
             cloud-build/track-gateway/device-approval-service.test.mjs \
             cloud-build/track-gateway/pilot-approval-repository.test.mjs \
@@ -68,3 +71,20 @@ jobs:
           ../rules-tests/node_modules/.bin/firebase emulators:exec \
             --config firebase.device-approval.json --project demo-zerostock-device-approval \
             --only auth,database --non-interactive 'node --test device-approval.firebase-smoke.mjs'
+  browser-approval:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.56.0-noble
+      options: --ipc=host
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test browser approval in Chromium without production access
+        run: |
+          python -m pip install --disable-pip-version-check --target "$RUNNER_TEMP/browser-qa" playwright==1.56.0
+          PYTHONPATH="$RUNNER_TEMP/browser-qa" python .github/scripts/browser-approval-qa.py

@@ -34,7 +34,7 @@ export function createApprovalHttpHandler({execute,allowedOrigins}){
       }finally{reader.releaseLock();}
       let data;
       try{data=JSON.parse(Buffer.concat(chunks,total).toString('utf8'));}catch{return respond(400);}
-      const body=await execute({idToken:match[1],message:data?.message,signature:data?.signature});
+      const body=await execute({idToken:match[1],message:data?.message,signature:data?.signature,origin});
       return respond(200,body);
     }catch(error){
       const status=[400,401,403,409,429].includes(error?.status)?error.status:503;
