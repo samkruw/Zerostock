@@ -34,3 +34,12 @@ test('free Order joins only the exact warehouse reference while old KT aliases s
  const moves=[{reference:'ab-02/004',cartonId:'a'},{reference:'AB-02/4',cartonId:'b'}];
  assert.deepEqual(model.warehouseLinks('AB-02/004',{movements:moves}).movements,[moves[0]]);
 });
+
+test('the five preparation photos allow moving on while the filled photo remains open',async()=>{
+ const {DELIVERY_STEPS,containerReadyToAdvance,containerComplete,captureAllowed}=await import('./workflow.mjs');
+ const container={number:'0401',photos:Object.fromEntries(DELIVERY_STEPS.slice(0,5).map(s=>[s.id,{capturedAt:1}]))};
+ assert(containerReadyToAdvance(container,'delivery'));
+ assert(!containerComplete(container,DELIVERY_STEPS));
+ assert(captureAllowed(container,DELIVERY_STEPS,5));
+ container.photos.filled={capturedAt:2};assert(containerComplete(container,DELIVERY_STEPS));
+});

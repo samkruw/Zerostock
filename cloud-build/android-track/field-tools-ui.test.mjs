@@ -14,7 +14,7 @@ class Element {
 }
 const documentBefore=globalThis.document, intervalBefore=globalThis.setInterval, clearBefore=globalThis.clearInterval, dateBefore=Date.now;
 afterEach(()=>{globalThis.document=documentBefore;globalThis.setInterval=intervalBefore;globalThis.clearInterval=clearBefore;Date.now=dateBefore;});
-function setup({ocr='CT\n00235\nLabel 0003',dueAt=10100,photoFixture=false,cancelCamera=false,legacyOrder,stockArticles,delivery=false}={}){
+function setup({ocr='CT\n00235\nLabel 0003',dueAt=10100,photoFixture=false,cancelCamera=false,legacyOrder,stockArticles,delivery=false,stockOut}={}){
   const root=new Element();let now=10000,tick,saved=[],cancelled=[],captures=[];
   let timer={id:'timer',kt:'KT0007',reference:'A001',createdAt:1,dueAt,confirmedAt:null};
   let job={jobId:'id',kt:'KT0007',reference:'R001',mode:delivery?'delivery':'return',returnMeta:legacyOrder?{order:legacyOrder}:{},containers:[{number:'',type:'400',photos:{}}],revision:1};
@@ -31,7 +31,7 @@ function setup({ocr='CT\n00235\nLabel 0003',dueAt=10100,photoFixture=false,cance
   };
   const unmount=mountTrack(root,{store,media:{recognizePlate:async()=>ocr,cancelLogger:async t=>cancelled.push(t.id),capturePhoto:async info=>{captures.push({info,number:job.containers[0].number});return cancelCamera?null:{contentHash:'test',capturedAt:11100};}},
     user:{uid:'u'},can:()=>true,approve:async()=>true,getCartons:()=>stockArticles??(photoFixture?[{id:'type400',article:'400',name:'Test',kind:'container'}]:[]),getMovements:()=>[],
-    ...(photoFixture?{bookReturn:async()=>({pending:false})}:{})});
+    ...(photoFixture?{bookReturn:async()=>({pending:false})}:{}),...(stockOut?{bookDelivery:stockOut}:{})});
   const named=text=>root.query(e=>e.textContent===text);
   const press=async text=>{
     const button=named(text);assert(button, 'missing button '+text);
@@ -254,5 +254,30 @@ test('tapping the return submit without logger confirmation explains the require
     await view.named('Vorgang anlegen').listeners.click({preventDefault(){}});
     assert(view.named('Bitte bestätigen: Logger am Container gestoppt.'));
     assert.equal(view.saved.length,0);
+  }finally{view.unmount();}
+});
+
+
+test('a saved delivery serial can be booked out before any filled photo without counting twice',async()=>{
+  const unit={number:'0401',status:'in',reference:'KT00235'};
+  const article={id:'400',article:'400',name:'Container 400',kind:'container',containerUnits:{a:unit}};
+  let calls=0;
+  const view=setup({photoFixture:true,delivery:true,stockArticles:[article],stockOut:async(job,index)=>{
+    assert.equal(job.containers[index].number,'0401');
+    calls++;
+    unit.status='out';unit.reference=job.kt;
+    return {pending:false};
+  }});
+  try{
+    await new Promise(setImmediate);
+    await view.press('KT0007 · 1 Vorgänge');
+    await view.press('Lieferung · R001 · 04.12.2026 · 1 Container');
+    await view.press('Seriennummer aus ZeroStock wählen');
+    await view.press('0401');await view.press('Etikett übernehmen');
+    assert.equal(view.captures.length,0);
+    await view.press('Aus ZeroStock ausbuchen');
+    assert.equal(calls,1);
+    assert(view.named('In ZeroStock für diese Order ausgebucht.'));
+    assert.equal(view.named('Aus ZeroStock ausbuchen'),undefined);
   }finally{view.unmount();}
 });

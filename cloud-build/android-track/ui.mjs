@@ -1,8 +1,8 @@
 import {isImportedJob,isReadOnlyImportedJob} from './migration.mjs';
 import {datedJobKey,datedJobId,matchingDatedJob,operationDateAt,jobDate,formatOperationDate,validOperationDate} from './job-date.mjs';
-import {startJob, stepsForMode, containerComplete, captureAllowed, galleryEntries, mayExport} from './workflow.mjs';
-import {canBookReturn, returnMovementId, returnTarget, matchesReturnMovement} from './return-stock.mjs';
-import {normalizeKT, isLegacyOrder, warehouseLinks, warehouseContainerArticles, warehouseContainerSerials} from './model.mjs';
+import {startJob, stepsForMode, containerComplete, containerReadyToAdvance, captureAllowed, galleryEntries, mayExport} from './workflow.mjs';
+import {canBookReturn, canBookDelivery, returnMovementId, returnTarget, matchesReturnMovement, matchesDeliveryMovement} from './return-stock.mjs';
+import {normalizeKT, isLegacyOrder, matchesKT, warehouseLinks, warehouseContainerArticles, warehouseContainerSerials} from './model.mjs';
 import {plateCandidates} from './workbook.mjs';
 import {loggerView,loggerSummary,loggerDuration} from './logger-view.mjs';
 
@@ -405,7 +405,27 @@ export function mountTrack(root, context) {
       body.append(element('h4','','Container '+(index+1)+' von '+job.containers.length));
       note(body,[container.type,container.number].filter(Boolean).join(' · ')||'Etikett ausstehend');
       const stockReturn=job.mode==='return' && context.bookReturn;
-      const saveLabel=!legacy && context.can('write') && !(stockReturn && canBookReturn(job,index))
+      const stockDelivery=job.mode==='delivery' && context.bookDelivery && canBookDelivery(job,index);
+      const targetDelivery=stockDelivery?returnTarget(context.getCartons(),container.type,container.cartonId):null;
+      const unitDelivery=Object.values(targetDelivery?.containerUnits||{}).find(u=>u.number===container.number);
+      const deliveryBooked=stockDelivery && (context.getMovements().some(m=>(m.serverId||m.id)===returnMovementId(job,index)&&
+        matchesDeliveryMovement(m,{cartonId:targetDelivery?.id,kt:job.kt,number:container.number})) ||
+        (unitDelivery?.status==='out' && matchesKT(unitDelivery.reference,job.kt)));
+      if(stockDelivery){
+        if(deliveryBooked)note(body,'In ZeroStock für diese Order ausgebucht.');
+        else if(unitDelivery?.status!=='in'){
+          note(body,'Ausbuchen nur für eine Seriennummer, die in ZeroStock im Bestand ist.');
+        }else{
+          button(body,'Aus ZeroStock ausbuchen',async()=>{
+            notice.textContent='Lieferung wird synchronisiert und ausgebucht …';
+            await approve('write');
+            const result=await context.bookDelivery(job,index);
+            await openJob(job.jobId,index);
+            notice.textContent=result.pending?'Ausbuchung wartet auf Synchronisierung.':'Container in ZeroStock ausgebucht.';
+          },{permit:'write',primary:true});
+        }
+      }
+      const saveLabel=!legacy && context.can('write') && !deliveryBooked && !(stockReturn && canBookReturn(job,index))
         ? editLabel(body,container) : null;
       if(stockReturn && !legacy && canBookReturn(job,index)) {
         const target=returnTarget(context.getCartons(),container.type,container.cartonId);
@@ -446,6 +466,12 @@ export function mountTrack(root, context) {
               const saved=await saveLabel.save(undefined,values,{reopen:false});
               await capture(saved,index,step);
             },{disabled:!saveFirst&&!captureAllowed(container,steps,i)});
+            if(job.mode==='delivery'&&step.id==='filled'&&!photo&&containerReadyToAdvance(container,job.mode)){
+              button(actionsRow,'Befülltes Foto später ergänzen',async()=>{
+                await openOrder(kt);
+                notice.textContent='Vorgang gespeichert. Öffne die Lieferung später für das befüllte Foto.';
+              });
+            }
             if(saveFirst)note(row,'Das Etikett wird vor dem Öffnen der Kamera gespeichert.');
           }
           body.append(row);
@@ -456,7 +482,7 @@ export function mountTrack(root, context) {
       }
       const nav=actions(body);
       for(const [i,c] of job.containers.entries())button(nav,(i+1)+'. '+(c.number||'Offen'),()=>openJob(id,i),{
-        disabled:i===index || (!legacy && i>index && job.containers.slice(index,i).some(c=>!containerComplete(c,steps)))
+        disabled:i===index || (!legacy && i>index && job.containers.slice(index,i).some(c=>!containerReadyToAdvance(c,job.mode)))
       });
     }
     if(isImportedJob(job) && !legacy)note(body,'Importierter Entwurf: Dokumentation fortsetzen. Ein alter Vorgang wird nicht automatisch ins Lager gebucht.');

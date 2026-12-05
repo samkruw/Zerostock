@@ -30,9 +30,9 @@ function bookingFixture(stock=article){
   const apply=new Function('S','ArticleModel','canWrite','sameSerials','articleTransaction',applySource+'\nreturn applyMovementOnce;')(
     S,ArticleModel,()=>true,same,transaction);
   const book=new Function('S','ArticleModel','canWrite','sameSerials','readWebBookings','saveWebBooking','removeWebBooking','completeWebBooking','rejectedBeforeStock','classifySyncError','scheduleSync',
-    bookSource+'\nreturn bookTrackReturn;')(S,ArticleModel,()=>true,same,()=>[...pending.values()],(_,m)=>pending.set(m.id,m),(_,id)=>pending.delete(id),
+    bookSource+'\nreturn {bookTrackReturn,bookTrackDelivery};')(S,ArticleModel,()=>true,same,()=>[...pending.values()],(_,m)=>pending.set(m.id,m),(_,id)=>pending.delete(id),
     async(_,m)=>{await apply(m);pending.delete(m.id);},e=>e.code==='INVALID_CONTAINER_SERIAL',()=> 'RETRY',()=>{});
-  return {book,cartons,receipts,pending,S,fail:(flag)=>{writeFails=flag;}};
+  return {book:book.bookTrackReturn,delivery:book.bookTrackDelivery,cartons,receipts,pending,S,fail:(flag)=>{writeFails=flag;}};
 }
 test('booking requires a photographed, non-legacy return and a unique eligible container type',()=>{
   assert.equal(canBookReturn(job,0),false);
@@ -69,4 +69,43 @@ test('an already-in-stock container does not get counted again under a new retur
   await f.book(spec,'test');
   await assert.rejects(f.book({...spec,id:returnMovementId(job,1)},'test'),/bereits im Lager/);
   assert.equal(f.cartons.a.stock,1);
+});
+
+
+test('delivery debits one registered unit, records the free Order, and recovers a failed journal once',async()=>{
+  const a=ArticleModel.assignContainerUnits({...article,stock:2},['00235','00236'],1700000000000);
+  const f=bookingFixture(a), shipment={...spec,kt:'ORD-ABC/00235'};
+  f.fail(true);
+  assert.deepEqual(await f.delivery(shipment,'test'),{pending:true});
+  assert.equal(f.cartons.a.stock,1);
+  assert.equal(f.cartons.a.serialStock,1);
+  f.pending.clear();
+  f.fail(false);
+  assert.deepEqual(await f.delivery(shipment,'test'),{pending:false});
+  assert.deepEqual(await f.delivery(shipment,'test'),{pending:false});
+  assert.equal(f.cartons.a.stock,1);
+  assert.equal(Object.keys(f.receipts).length,1);
+  assert.equal(f.receipts[shipment.id].type,'out');
+  assert.equal(f.receipts[shipment.id].reference,'ORD-ABC/00235');
+  assert.equal(f.receipts[shipment.id].qty,1);
+  assert.deepEqual(f.receipts[shipment.id].serialNumbers,['00235']);
+  const unit=Object.values(f.cartons.a.containerUnits).find(u=>u.number==='00235');
+  assert.equal(unit.status,'out');
+  assert.equal(unit.reference,'ORD-ABC/00235');
+  await assert.rejects(f.book(shipment,'test'),/bereits/);
+  await assert.rejects(f.delivery({...shipment,id:returnMovementId(job,1)},'test'),/kein Container im Lager/);
+  assert.equal(f.cartons.a.stock,1);
+  assert.equal(f.pending.size,0);
+});
+
+test('delivery requires an online authorized session and a registered unit currently in stock',async()=>{
+  const f=bookingFixture({...article,stock:1});
+  await assert.rejects(f.delivery(spec,'other'),/Online-Lagerbuchung/);
+  f.S.connected=false;
+  await assert.rejects(f.delivery(spec,'test'),/Online-Lagerbuchung/);
+  f.S.connected=true;
+  await assert.rejects(f.delivery(spec,'test'),/kein Container im Lager/);
+  assert.equal(f.cartons.a.stock,1);
+  assert.equal(f.pending.size,0);
+  assert.equal(Object.keys(f.receipts).length,0);
 });

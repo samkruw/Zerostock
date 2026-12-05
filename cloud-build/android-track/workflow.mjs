@@ -36,6 +36,10 @@ export function startJob(input, jobId, now) {
 export function containerComplete(container, steps) {
   return Boolean(container?.number && steps.every(s=>container.photos?.[s.id]));
 }
+export function containerReadyToAdvance(container,mode){
+  const steps=stepsForMode(mode);
+  return containerComplete(container,mode==='delivery'?steps.filter(s=>s.id!=='filled'):steps);
+}
 export function captureAllowed(container, steps, index) {
   if (!container?.number) return false;
   const next = steps.findIndex(s=>!container.photos?.[s.id]);

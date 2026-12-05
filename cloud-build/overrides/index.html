@@ -1203,21 +1203,28 @@ async function firebaseBook(id,type,q,reason,note,options={}){
     scheduleSync(5000);return {pending:true};
   }
 }
-// Android pilot return handoff. Existing Firebase rules and stock/journal recovery remain in force.
+// Android pilot serial booking. Direction is fixed by the entry point, not user data.
+// Existing Firebase rules and stock/journal recovery remain in force.
 async function bookTrackReturn(spec,uid){
+  return bookTrackContainerMovement(spec,uid,'in','Container Track Retoure');
+}
+async function bookTrackDelivery(spec,uid){
+  return bookTrackContainerMovement(spec,uid,'out','Container Track Lieferung');
+}
+async function bookTrackContainerMovement(spec,uid,direction,reason){
   const F=S.firebase, db=S.db;
   const actor=()=>F===S.firebase&&db===S.db&&canWrite()&&S.connected&&!S.offlineSession&&
     S.user.uid===uid&&F?.auth?.currentUser?.uid===uid;
   const assertActor=()=>{if(!actor())throw Error('Online-Lagerbuchung nicht verfügbar.');};
   assertActor();
   if(!/^[-0-9A-Z_a-z]{8}-ct-[0-9a-f-]{36}-(?:[0-9]|[1-4][0-9])$/.test(spec.id) ||
-     !(typeof spec.kt==='string'&&spec.kt.length<=80&&/[\p{L}\p{N}]/u.test(spec.kt)&&/^[\p{L}\p{M}\p{N} ._\/-]+$/u.test(spec.kt)) || !spec.cartonId || /[.#$\[\]\/]/.test(spec.cartonId))throw Error('Ungültige Retourenbuchung.');
-  const matches=m=>m?.cartonId===spec.cartonId&&m.type==='in'&&m.qty===1&&m.reference===spec.kt&&
+     !(typeof spec.kt==='string'&&spec.kt.length<=80&&/[\p{L}\p{N}]/u.test(spec.kt)&&/^[\p{L}\p{M}\p{N} ._\/-]+$/u.test(spec.kt)) || !spec.cartonId || /[.#$\[\]\/]/.test(spec.cartonId))throw Error('Ungültige Containerbuchung.');
+  const matches=m=>m?.cartonId===spec.cartonId&&m.type===direction&&m.qty===1&&m.reference===spec.kt&&
     sameSerials(m.serialNumbers,[spec.number]);
   const receipt=await F.get(F.ref(db,'movements/'+spec.id));
   assertActor();
   if(receipt.exists()){
-    if(!matches(receipt.val()))throw Error('Diese Retoure wurde bereits mit anderen Daten gebucht.');
+    if(!matches(receipt.val()))throw Error('Dieser Container wurde für den Vorgang bereits mit anderen Daten gebucht.');
     return {pending:false};
   }
   const carton=await F.get(F.ref(db,'cartons/'+spec.cartonId));
@@ -1225,15 +1232,15 @@ async function bookTrackReturn(spec,uid){
   const article=carton.val();
   if(!article||article.kind!=='container'||article.active===false)throw Error('Containerartikel ist im Lager nicht verfügbar.');
   const marker=article._zsApplied?.[spec.id];
-  if(marker&&(marker.userId!==uid||marker.type!=='in'||marker.reference!==spec.kt||
-     !sameSerials(marker.serialNumbers,[spec.number])))throw Error('Diese Retoure wird bereits gebucht. Mit dem ursprünglichen Konto synchronisieren.');
+  if(marker&&(marker.userId!==uid||marker.type!==direction||marker.reference!==spec.kt||
+     !sameSerials(marker.serialNumbers,[spec.number])))throw Error('Dieser Container wird bereits gebucht. Mit dem ursprünglichen Konto synchronisieren.');
   const pending=readWebBookings(uid).find(m=>m.id===spec.id);
-  if(pending&&!matches(pending))throw Error('Offene Buchung hat abweichende Retourendaten.');
+  if(pending&&!matches(pending))throw Error('Offene Buchung hat abweichende Containerdaten.');
   const metadata=marker ? {articleKind:marker.articleKind||'container',externalRef:marker.externalRef,
     partner:marker.partner, reference:marker.reference,serialNumbers:marker.serialNumbers,serialOrigins:marker.serialOrigins} :
     ArticleModel.createMovementMetadata(article,{reference:spec.kt,serialNumbers:[spec.number]});
   const move=pending||ArticleModel.validateMovement({id:spec.id,ts:Date.now(),userId:uid,userName:S.user.name,
-    cartonId:spec.cartonId,article:article.article,type:'in',qty:1,reason:'Container Track Retoure',...metadata});
+    cartonId:spec.cartonId,article:article.article,type:direction,qty:1,reason,...metadata});
   saveWebBooking(uid,move);
   try{await completeWebBooking(uid,move);return {pending:false};}
   catch(e){

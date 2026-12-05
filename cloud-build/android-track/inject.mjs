@@ -22,7 +22,7 @@ export function injectAndroidHtml(html) {
 if(window.Capacitor?.getPlatform?.()==='android'){
   window.zeroStockTrackRefresh=window.startZeroStockTrack({
     state:()=>S, epoch:()=>sessionEpoch, currentView, show, toast,
-    closeScanner:stopNativeScanner, bookReturn:bookTrackReturn
+    closeScanner:stopNativeScanner, bookReturn:bookTrackReturn, bookDelivery:bookTrackDelivery
   });
   window.zeroStockTrackRefresh();
 }

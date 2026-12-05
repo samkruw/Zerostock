@@ -32,3 +32,13 @@ export function matchesReturnMovement(move,spec) {
   return move?.cartonId===spec.cartonId && move.type==='in' && move.qty===1 &&
     move.reference===spec.kt && move.serialNumbers?.length===1 && move.serialNumbers[0]===spec.number;
 }
+
+export function canBookDelivery(job,index){
+  const c=job?.containers?.[index];
+  return job?.mode==='delivery' && !job.imported && !job.legacySource && !job.legacy &&
+    job.source!=='migration' && typeof c?.number==='string' && c.number.trim().length>0;
+}
+export function matchesDeliveryMovement(move,spec){
+  return move?.cartonId===spec.cartonId && move.type==='out' && move.qty===1 &&
+    move.reference===spec.kt && move.serialNumbers?.length===1 && move.serialNumbers[0]===spec.number;
+}

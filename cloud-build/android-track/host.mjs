@@ -1,5 +1,5 @@
 import {formatOperationDate,jobDate} from './job-date.mjs';
-import {canBookReturn, returnMovementId, returnTarget} from './return-stock.mjs';
+import {canBookReturn, canBookDelivery, returnMovementId, returnTarget} from './return-stock.mjs';
 import { mountTrack } from './ui.mjs';
 import { createTrackStore } from './store.mjs';
 import { createMedia } from './media.mjs';
@@ -157,6 +157,28 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
           }
           if(!s.can('write')||!s.can('photos'))throw Error('Berechtigung fehlt.');
           return shell.bookReturn({id:returnMovementId(current,index),cartonId:target.id,kt:current.kt,number:c.number},s.uid);
+        }} : {}),
+        ...(config.pilotProjectId && shell.bookDelivery ? {bookDelivery:async(job,index)=>{
+          await s.approve('write');
+          if(!navigator.onLine || !shell.state().connected)throw Error('Zum Ausbuchen bitte online gehen.');
+          const synced=await s.store.sync();
+          if(synced.blocked)throw Error('Lieferung noch nicht synchronisiert. Bitte Konflikte prüfen.');
+          let current=await s.store.getJob(job.jobId);
+          if(!s.can('write')||!canBookDelivery(current,index)||current.revision!==job.revision)
+            throw Error('Lieferung erneut öffnen und Etikett prüfen.');
+          const c=current.containers[index], target=returnTarget(shell.state().cartons,c.type,c.cartonId);
+          if(!target)throw Error('Kein eindeutiger Containerartikel im ZeroStock-Bestand.');
+          if(!c.cartonId){
+            const locked=structuredClone(current);
+            locked.containers[index].cartonId=target.id;
+            const saved=await s.store.saveJob(current.kt,locked,{expectedRevision:current.revision});
+            const confirmed=await s.store.sync();
+            current=await s.store.getJob(job.jobId);
+            if(confirmed.blocked||current?.revision!==saved.revision||current.containers[index]?.cartonId!==target.id)
+              throw Error('Lagerzuordnung noch nicht bestätigt. Lieferung erneut öffnen.');
+          }
+          if(!s.can('write'))throw Error('Berechtigung fehlt.');
+          return shell.bookDelivery({id:returnMovementId(current,index),cartonId:target.id,kt:current.kt,number:c.number},s.uid);
         }} : {}),
         ...(config.pilotProjectId?{canCorrectDate:()=>s.grant?.features?.dateCorrection===true,
           correctDate:async(job,date)=>{
