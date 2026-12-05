@@ -629,16 +629,7 @@ export function mountTrack(root, context) {
     };
     const ocrSuggestions=element('div','actions');row.append(ocrSuggestions);
     button(row,'Etikett scannen',async()=>{await approve('write');ocrSuggestions.replaceChildren();const value=await context.scanSerial();valid();if(value)picker.manual(value);});
-    button(row,'Schild live scannen',async()=>{
-      await approve('photos','write');
-      ocrSuggestions.replaceChildren();
-      const number=await media.scanLivePlate();valid();
-      if(!number)return;
-      picker.manual(number);
-      notice.textContent='Seriennummer erkannt. Bitte vor dem Übernehmen prüfen.';
-    },{permit:'photos'});
-    button(row,'Schild per OCR lesen',async()=>{
-      await approve('photos','write');ocrSuggestions.replaceChildren();
+    async function applyPhotoOCR() {
       const text=await media.recognizePlate();valid();
       const inventory=context.getCartons().flatMap(article=>Object.values(article.containerUnits||{}).map(unit=>unit.number));
       const candidates=plateCandidates(text,[...new Set([serial.value,...inventory])]);
@@ -660,6 +651,18 @@ export function mountTrack(root, context) {
         if(!candidates.includes(selection.value))throw Error('Zuerst eine erkannte Nummer auswählen.');
         picker.manual(selection.value);ocrSuggestions.replaceChildren();
       });
+    }
+    button(row,'Schild live scannen',async()=>{
+      await approve('photos','write');
+      ocrSuggestions.replaceChildren();
+      const number=await media.scanLivePlate();valid();
+      if(number===null){await applyPhotoOCR();return;}
+      if(!number)return;
+      picker.manual(number);
+      notice.textContent='Seriennummer erkannt. Bitte vor dem Übernehmen prüfen.';
+    },{permit:'photos'});
+    button(row,'Schild per OCR lesen',async()=>{
+      await approve('photos','write');ocrSuggestions.replaceChildren();await applyPhotoOCR();
     },{permit:'photos'});
     button(row,'Etikett übernehmen',()=>save());
     return {save,values};
@@ -771,5 +774,5 @@ export function mountTrack(root, context) {
     },{permit:'import'});
   }
   void run(overview);
-  return ()=>{live=false;clearInterval(ticker);document.removeEventListener('visibilitychange',onVisible);sourceFile=null;report=null;linkFields.clear();root.replaceChildren();root.removeAttribute('aria-busy');};
+  return ()=>{live=false;media.closeScanner?.();clearInterval(ticker);document.removeEventListener('visibilitychange',onVisible);sourceFile=null;report=null;linkFields.clear();root.replaceChildren();root.removeAttribute('aria-busy');};
 }

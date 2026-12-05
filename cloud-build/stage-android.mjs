@@ -1,3 +1,4 @@
+import {ocrAssets,stageOcr} from '../android-track/ocr-assets.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -52,13 +53,15 @@ assert.equal(bundle.outputFiles.length,1);
 // Rebuild from the complete allowlist on each invocation; reject stale payloads.
 await fs.mkdir(androidDir,{recursive:true});
 for (const previous of await fs.readdir(androidDir)) {
-  assert(allowed.includes(previous) || previous === 'container-track.js', 'Unexpected Android staging file: '+previous);
+  assert(allowed.includes(previous) || previous === 'container-track.js' || previous === 'track-ocr', 'Unexpected Android staging file: '+previous);
 }
 for (const name of allowed) {
   if (name === 'index.html') await fs.writeFile(path.join(androidDir,name),injected);
   else await fs.copyFile(path.join(webDir,name),path.join(androidDir,name));
 }
 await fs.writeFile(path.join(androidDir,'container-track.js'),bundle.outputFiles[0].contents);
+stageOcr(androidDir);
 const android = {...pwa,'index.html':sha(injected),'container-track.js':sha(bundle.outputFiles[0].contents)};
+for(const file of ocrAssets)android[file]=sha(await fs.readFile(path.join(androidDir,file)));
 await fs.writeFile('track-asset-hashes.json',JSON.stringify({pwa,android,...(pilot?{variant:'pilot'}:{})},null,2)+'\n');
 console.log('Android module staged; validated separate PWA allowlist.');

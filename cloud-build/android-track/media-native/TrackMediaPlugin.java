@@ -51,45 +51,6 @@ public class TrackMediaPlugin extends Plugin {
         launchCamera(call);
     }
 
-    @PluginMethod
-    public void scanLive(PluginCall call) {
-        if (getPermissionState("camera") != PermissionState.GRANTED) {
-            requestPermissionForAlias("camera", call, "liveCameraGranted");
-            return;
-        }
-        launchLive(call);
-    }
-
-    @PermissionCallback
-    private void liveCameraGranted(PluginCall call) {
-        if (getPermissionState("camera") != PermissionState.GRANTED) {
-            call.reject("Kamerazugriff fehlt.");
-            return;
-        }
-        launchLive(call);
-    }
-
-    private void launchLive(PluginCall call) {
-        try {
-            startActivityForResult(call, new Intent(getContext(), TrackLiveScanActivity.class), "liveFinished");
-        } catch (RuntimeException e) {
-            call.reject("Live-Scan konnte nicht geöffnet werden.", e);
-        }
-    }
-
-    @ActivityCallback
-    private void liveFinished(PluginCall call, ActivityResult result) {
-        if (call == null) return;
-        Intent data = result.getData();
-        String error = data == null ? null : data.getStringExtra(TrackLiveScanActivity.ERROR);
-        if (error != null) { call.reject(error); return; }
-        String serial = result.getResultCode() == Activity.RESULT_OK && data != null
-            ? data.getStringExtra(TrackLiveScanActivity.SERIAL) : "";
-        JSObject value = new JSObject();
-        value.put("serial", serial == null ? "" : serial);
-        call.resolve(value);
-    }
-
     private void launchCamera(PluginCall call) {
         if (pending != null) {
             call.reject("Fotoaufnahme läuft bereits.");

@@ -1,3 +1,4 @@
+import {startOriginalScanner} from './original-scanner.mjs';
 import {Capacitor,registerPlugin} from '@capacitor/core';
 import {Filesystem,Directory} from '@capacitor/filesystem';
 import {LocalNotifications} from '@capacitor/local-notifications';
@@ -13,6 +14,7 @@ async function base64(blob){
 function component(value){return encodeURIComponent(String(value)).replaceAll('.','%2E');}
 export function createMedia({uid,isCurrent,approve}){
   const urls=new Set();
+  let scanner;
   function current(){if(!isCurrent()||Capacitor.getPlatform()!=='android')throw Error('Android-Sitzung beendet.');}
   async function permit(p){current();await approve(p);current();}
   async function save(blob,path){
@@ -66,8 +68,9 @@ export function createMedia({uid,isCurrent,approve}){
     },
     async scanLivePlate(){
       await permit('photos');
-      const result=await native.scanLive();current();
-      return /^[0-9]{4,12}$/.test(result?.serial||'')?result.serial:'';
+      scanner=startOriginalScanner({isCurrent});
+      try{const result=await scanner.result;current();return result;}
+      finally{scanner=null;}
     },
     async recognizePlate(){await permit('photos');const result=await native.capture({ocr:true});current();return result.text||'';},
     async exportJob(job,{includeWorkbook=true,asArchive=false}={}){
@@ -107,6 +110,7 @@ export function createMedia({uid,isCurrent,approve}){
       await permit('write');let id=0;for(const char of timer.id)id=(id*31+char.charCodeAt(0))>>>0;
       await LocalNotifications.cancel({notifications:[{id:1000000000+id%1000000000}]});
     },
-    dispose(){for(const url of urls)URL.revokeObjectURL(url);urls.clear();}
+    closeScanner(){scanner?.close();},
+    dispose(){scanner?.close();for(const url of urls)URL.revokeObjectURL(url);urls.clear();}
   };
 }
