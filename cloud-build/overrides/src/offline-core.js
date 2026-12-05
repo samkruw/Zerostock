@@ -323,10 +323,20 @@ async function markSyncing(id){
   await run(`UPDATE sync_queue SET status='SYNCING',attempts=attempts+1,last_attempt_at=?,updated_at=? WHERE id=?`,[t,t,String(id)]);
   await run(`UPDATE movements SET sync_status='SYNCING',updated_at=? WHERE id=?`,[t,String(id)]);
 }
-async function markSynced(id,{serverId=id,stockAfter}={}){
-  await init(); const t=now();
-  await run(`UPDATE sync_queue SET status='SYNCED',last_error=NULL,next_retry_at=0,updated_at=? WHERE id=?`,[t,String(id)]);
-  await run(`UPDATE movements SET server_id=?,sync_status='SYNCED',stock_after=COALESCE(?,stock_after),updated_at=? WHERE id=?`,[String(serverId),stockAfter==null?null:Number(stockAfter),t,String(id)]);
+function markSynced(id,{serverId=id,stockAfter}={}){
+  return serializeStockWrite(async()=>{
+    await init();
+    await CapacitorSQLite.beginTransaction({database:DB});
+    try{
+      const t=now();
+      await run(`UPDATE sync_queue SET status='SYNCED',last_error=NULL,next_retry_at=0,updated_at=? WHERE id=?`,[t,String(id)]);
+      await run(`UPDATE movements SET server_id=?,sync_status='SYNCED',stock_after=COALESCE(?,stock_after),updated_at=? WHERE id=?`,[String(serverId),stockAfter==null?null:Number(stockAfter),t,String(id)]);
+      await CapacitorSQLite.commitTransaction({database:DB});
+    }catch(error){
+      try{await CapacitorSQLite.rollbackTransaction({database:DB});}catch{}
+      throw error;
+    }
+  });
 }
 async function markRetry(id,error,nextRetryAt){
   await init(); const t=now();

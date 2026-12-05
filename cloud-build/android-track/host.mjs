@@ -1,3 +1,5 @@
+import {Capacitor,registerPlugin} from '@capacitor/core';
+import {androidWarehouseMovementClient} from './warehouse-sync.mjs';
 import {createPilotApprovalClient} from './pilot-approval-client.mjs';
 import {attachZeroStockDeviceAccess} from '../device-access/approval-ui.mjs';
 import {formatOperationDate,jobDate} from './job-date.mjs';
@@ -40,6 +42,11 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
   const tabs = document.querySelectorAll('[data-track-tab]');
   const config = __ZEROSTOCK_TRACK_CONFIG__;
   const getUser = () => shell.state().firebase?.auth?.currentUser;
+  if(config.warehouseStaging===true&&Capacitor.getPlatform()==='android'&&/^demo-zerostock-[a-z0-9-]+$/.test(config.pilotProjectId||'')){
+    const device=registerPlugin('TrackPilotDevice');
+    window.zeroStockWarehouseStaging=androidWarehouseMovementClient({getUser,projectId:config.pilotProjectId,
+      getDevice:()=>device.publicIdentity(),sign:async payload=>(await device.sign({payload})).signature});
+  }
   const gateway = createGatewayClient({getUser,endpoint:config.endpoint,cloudProjectNumber:config.cloudProjectNumber,pilotProjectId:config.pilotProjectId});
   const approvalClient=createPilotApprovalClient({getUser,endpoint:config.endpoint,pilotProjectId:config.pilotProjectId});
   let session, statusRevision=0;

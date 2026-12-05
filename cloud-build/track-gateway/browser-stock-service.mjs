@@ -22,31 +22,31 @@ function parse(body){
 // Single isolated test article. No code path can address production,
 // legacy cartons, or the synced main pilot stock.
 export function createBrowserStockService({projectId,verifyIdToken,repository,now=Date.now,operation=parse,
-  stateFor=state=>state.browserStock??={stock:0},prepare,apply}){
+  stateFor=state=>state.browserStock??={stock:0},prepare,apply,platform='browser'}){
   return async({idToken,message,signature})=>{
     let payload;try{payload=JSON.parse(message);}catch{fail(400,'Ungültige Anfrage.');}
     const {action,body,browserId,challengeId}=payload||{};
     if(!['prepare','commit'].includes(action)||typeof browserId!=='string'||!fingerprint.test(browserId))fail(400,'Ungültige Anfrage.');
-    const command=operation(body);
+    const command=operation(body,platform);
     const actorUid=(await verifyIdToken(idToken)).uid;
     return repository.transact(state=>{
       const time=now(),user=own(state.users,actorUid),device=own(state.devices,browserEnrollmentKey(actorUid,browserId));
       if(user?.active!==true||!['admin','employee'].includes(user.role)||device?.active!==true||
-         device.platform!=='browser'||device.uid!==actorUid||device.deviceId!==browserId)fail(403,'Browser nicht freigegeben.');
+         device.platform!==platform||device.uid!==actorUid||device.deviceId!==browserId)fail(403,'Browser nicht freigegeben.');
       const sandbox=stateFor(state), challenges=sandbox.challenges??={};
       for(const [id,row] of Object.entries(challenges))if(row.expiresAt<=time)delete challenges[id];
       if(action==='prepare'){
         const issued=Object.values(challenges);
         if(issued.length>=120||issued.filter(c=>c.uid===actorUid).length>=8)fail(429,'Zu viele offene Anfragen.');
         const challenge=issueBookingChallenge({projectId,actorUid,browserId,body,now:time});
-        challenges[challenge.challengeId]={...challenge,...(prepare?{scope:prepare(state,command)||null}:{})};
+        challenges[challenge.challengeId]={...challenge,platform,...(prepare?{scope:prepare(state,command)||null}:{})};
         return challenge;
       }
       const checked=authorizeBrowserBooking({state:{users:state.users,devices:state.devices,browserChallenges:challenges},projectId,
-        actorUid,body,proof:{browserId,challengeId,signature},now:time});
+        actorUid,body,proof:{browserId,challengeId,signature},now:time,platform,idToken});
       const scope=challenges[checked.challengeId].scope;
       delete challenges[checked.challengeId];
-      if(apply)return apply(state,{command,body,actorUid,user,time,scope});
+      if(apply)return apply(state,{command,body,actorUid,user,time,scope,platform});
       const movements=sandbox.movements??={};
       if(!bounded(sandbox.stock,1000000))fail(503,'Testbestand nicht verfügbar.');
       if(command.type==='read')return {status:'ok',...snapshot(sandbox)};

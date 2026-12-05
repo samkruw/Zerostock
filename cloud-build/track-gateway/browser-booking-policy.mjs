@@ -1,6 +1,6 @@
 import {createHash,randomBytes,verify} from 'node:crypto';
 import {pilotPublicKey} from './pilot-device.mjs';
-import {deviceEnrollmentKey} from './device-approval-service.mjs';
+import {deviceEnrollmentKey,approvalProofPayload} from './device-approval-service.mjs';
 
 const domain='zerostock.warehouse.browser.v1';
 const fingerprint=/^[A-Za-z0-9_-]{43}$/;
@@ -33,7 +33,11 @@ export function bookingProofBytes({projectId,uid,browserId,challengeId,bodyHash,
 // Call from the same atomic transaction as the inventory mutation. Nothing is
 // changed here; the caller consumes the returned challenge when it commits, so
 // approval revocation and replay are checked against live transaction state.
-export function authorizeBrowserBooking({state,projectId,actorUid,body,proof,now=Date.now()}){
+export function androidBookingProofBytes(challenge,idToken){
+  const {projectId,uid,browserId,challengeId,bodyHash,expiresAt}=challenge;
+  return approvalProofPayload(projectId,uid,idToken,JSON.stringify(['zerostock.warehouse.android.v1',projectId,uid,browserId,challengeId,bodyHash,expiresAt]));
+}
+export function authorizeBrowserBooking({state,projectId,actorUid,body,proof,now=Date.now(),platform='browser',idToken}){
   if(!isIssuer(projectId)||typeof actorUid!=='string'||!safeUid.test(actorUid)||
      typeof body!=='string'||!body.length||Buffer.byteLength(body)>32768||
      !Number.isSafeInteger(now)||now<=0)denied();
@@ -42,11 +46,11 @@ export function authorizeBrowserBooking({state,projectId,actorUid,body,proof,now
   const {browserId,challengeId,signature}=proof||{};
   if(typeof browserId!=='string'||!fingerprint.test(browserId)||
      typeof challengeId!=='string'||!fingerprint.test(challengeId)||
-     typeof signature!=='string'||!sigFormat.test(signature))denied();
+     typeof signature!=='string'||(platform==='android'?!/^[A-Za-z0-9_-]{86,108}$/.test(signature):!sigFormat.test(signature)))denied();
   const approval=own(state?.devices,keyFor(actorUid,browserId));
-  if(approval?.active!==true||approval.uid!==actorUid||approval.deviceId!==browserId||approval.platform!=='browser')denied();
+  if(approval?.active!==true||approval.uid!==actorUid||approval.deviceId!==browserId||approval.platform!==platform)denied();
   const challenge=own(state?.browserChallenges,challengeId);
-  if(!challenge||challenge.usedAt!==undefined||challenge.projectId!==projectId||
+  if(!challenge||(challenge.platform??'browser')!==platform||challenge.usedAt!==undefined||challenge.projectId!==projectId||
      challenge.uid!==actorUid||challenge.browserId!==browserId||challenge.challengeId!==challengeId||
      challenge.bodyHash!==hash(body)||!Number.isSafeInteger(challenge.expiresAt)||challenge.expiresAt<=now||
      challenge.expiresAt>now+90000)denied();
@@ -55,7 +59,9 @@ export function authorizeBrowserBooking({state,projectId,actorUid,body,proof,now
     const {id,key}=pilotPublicKey(approval.publicKey);
     const bytes=Buffer.from(signature,'base64url');
     accepted=id===browserId&&bytes.toString('base64url')===signature&&
-      verify('sha256',Buffer.from(bookingProofBytes(challenge)),{key,dsaEncoding:'ieee-p1363'},bytes);
+      (platform==='android'&&typeof idToken==='string'
+        ?verify('sha256',Buffer.from(androidBookingProofBytes(challenge,idToken)),key,bytes)
+        :platform==='browser'&&verify('sha256',Buffer.from(bookingProofBytes(challenge)),{key,dsaEncoding:'ieee-p1363'},bytes));
   }catch{ /* Invalid and unapproved keys fail closed. */ }
   if(!accepted)denied();
   return {challengeId,usedAt:now};

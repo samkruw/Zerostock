@@ -7,7 +7,7 @@ function insertOnce(html, anchor, replacement) {
   return html.replace(anchor, () => replacement);
 }
 
-export function injectAndroidHtml(html) {
+export function injectAndroidHtml(html,{warehouseStaging=false}={}) {
   const label = '<span>Container Track</span>', icon = '<span class="icon" data-icon="container" aria-hidden="true"></span>';
   const desktop = '<button type="button" data-track-tab data-view="containerTrack" hidden>' + label + icon + '</button>';
   const mobile = '<button type="button" data-track-tab data-mview="containerTrack" hidden>' + icon + label + '</button>';
@@ -20,6 +20,12 @@ export function injectAndroidHtml(html) {
   result = insertOnce(result, '[v]||v}', '[v]||(v==="containerTrack"?"Container Track":v);window.zeroStockTrackRefresh?.()}');
   result = insertOnce(result, 'el=>el.inert=locked);', 'el=>el.inert=locked);window.zeroStockTrackRefresh?.();');
   result = insertOnce(result, "sessionEpoch++;profileRevision++;", "sessionEpoch++;window.zeroStockTrackRefresh?.();profileRevision++;");
+  if(warehouseStaging){
+    result=insertOnce(result,'const apply=()=>applyMovementOnce(move);',
+      "const apply=()=>{if(!window.zeroStockWarehouseStaging)throw Error('WAREHOUSE_SYNC_RETRY');return window.zeroStockWarehouseStaging(move);};");
+    result=insertOnce(result,'await removeSyncedMovementMarker(move);\n        synced++;','synced++;');
+    result=insertOnce(result,'    await retryWebBookings();\n    if(!S.connected', '    if(!S.connected');
+  }
   result = insertOnce(result, '</body>', `<script src="./container-track.js"></script>
 <script>
 if(window.Capacitor?.getPlatform?.()==='android'){

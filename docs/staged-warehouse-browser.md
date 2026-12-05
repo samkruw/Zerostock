@@ -13,3 +13,8 @@ Nur isolierte CI-/Emulator-Umgebung. Der öffentliche Pilot zeigt weiterhin TEST
 2. Normale PWA, Android-Offline-Queue, Container-Track-Ausbuchung, Retouren, Artikelverwaltung und Import auf denselben geschützten Bestandsdienst umstellen. Keinen direkten Schreibweg belassen.
 3. Separates, leeres System für die Ersterfassung bereitstellen; Altbestand und Fotos unangetastet lassen. Keine Migration und keine kostenpflichtigen Upgrades.
 4. Zwei Geräte und konkurrierende Buchungen im Testsystem abnehmen; erst danach und nach ausdrücklicher Freigabe umschalten.
+
+## Android-Rehearsal
+- Der reguläre Android-Lager-Sync kann im isolierten Test dieselbe Buchungslogik verwenden. Der Android-Testadapter verwendet den vorhandenen Geräte-Nachweis, übernimmt die ursprüngliche Offline-Buchungs-ID und verbindet die Serverbestätigung mit der lokalen SQLite-Warteschlange. Die Signatur ist an Konto, Projekt, Gerät, Inhalt und kurzlebige Server-Challenge gebunden.
+- Geprüft: erneuter Verbindungsaufbau nach Offline-Erfassung, Antwortverlust nach erfolgreicher Buchung, App-Neustart, Fehler beim lokalen Bestätigen, mehrstufige Serienbuchung und Sperre. Bestehende Legacy-Buchungen werden bei eindeutiger Übereinstimmung bestätigt; unklare Altmarker werden nicht noch einmal gebucht.
+- Keine Verbindung zu einem aktiven Worker: die Android-Staging-Auswahl ist nur für synthetische Projekte und die reservierte .invalid-Adresse vorgesehen. Reguläre APK und produktive PWA erhalten in diesem Schritt keinen anderen Schreibweg. Container-Track-Lieferungen und Retouren müssen als Nächstes mit ihren eigenen Berechtigungen und Auftragsreferenzen integriert werden. Für einen Feldtest braucht es einen eigenen Build und eine separate Testumgebung.

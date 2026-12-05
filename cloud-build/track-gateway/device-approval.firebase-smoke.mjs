@@ -1,6 +1,7 @@
 import {createStagedWarehouseService} from './browser-warehouse-service.mjs';
 import {warehouseGatewayOnlyRules} from './warehouse-rules-policy.mjs';
 import {createBrowserStockService} from './browser-stock-service.mjs';
+import {androidWarehouseMovementClient,warehouseStagingEndpoint} from '../android-track/warehouse-sync.mjs';
 import {bookingProofBytes} from './browser-booking-policy.mjs';
 import {createRestTrackRepository} from './worker-firebase.mjs';
 // Run ONLY with the standalone Auth/RTDB demo configuration, never a live host.
@@ -147,6 +148,22 @@ test('real demo email login, new browser request, atomic admin approval and devi
   const receipt=await stageCall('commit',await stageCall('prepare'));
   assert.equal(receipt.stock,3);
   assert.equal((await db.ref('movements/'+receipt.movementId+'/stockAfter').get()).val(),3);
+  const deviceHandle=deviceEnrollmentKey(admin.uid,androidKey.deviceId);
+  await db.ref('containerTrack/pilotDevices/'+deviceHandle).set({uid:admin.uid,publicKey:androidKey.publicKey,active:true});
+  const sharedAndroid=createStagedWarehouseService({projectId,platform:'android',
+    verifyIdToken:async token=>auth.verifyIdToken(token,true),repository:rest});
+  const androidClient=androidWarehouseMovementClient({projectId,getUser:()=>admin,getDevice:async()=>androidKey,sign:androidKey.sign,
+    request:async (url,init)=>{
+      assert.equal(url,warehouseStagingEndpoint);
+      const {message,signature}=JSON.parse(init.body);
+      try{return Response.json(await sharedAndroid({idToken:init.headers.Authorization.slice(7),message,signature}));}
+      catch(error){return new Response(null,{status:error.status||503});}
+    }});
+  const androidMove={id:randomUUID(),ts:Date.now(),cartonId:'BOX',article:'001',articleKind:'carton',type:'out',qty:1,userId:admin.uid};
+  assert.deepEqual(await androidClient(androidMove),{serverId:androidMove.id,stockAfter:2});
+  assert.deepEqual(await androidClient(androidMove),{serverId:androidMove.id,stockAfter:2});
+  assert.equal((await db.ref('cartons/BOX/stock').get()).val(),2);
+  assert.equal((await db.ref('movements/'+androidMove.id+'/stockAfter').get()).val(),2);
   const protectedCarton=new URL(localDatabase+'/cartons/BOX/stock.json');
   protectedCarton.searchParams.set('ns',projectId);protectedCarton.searchParams.set('auth',await admin.getIdToken());
   const directCarton=await fetch(protectedCarton,{method:'PUT',headers:{'Content-Type':'application/json'},body:'999'});
