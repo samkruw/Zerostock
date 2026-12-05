@@ -42,3 +42,5 @@ mountTrack(root,{store,media,can,approve,user:{uid,name:'Lokaler Test'},
   supportsFreeOrder:()=>true,canCorrectDate:()=>true,correctDate,
   sync:()=>store.sync(),getCartons:lab.cartons,getMovements:lab.movements,scanSerial,
   bookDelivery:(job,index)=>book(job,index,'delivery'),bookReturn:(job,index)=>book(job,index,'return')});
+
+document.getElementById('testStartup').hidden=true;

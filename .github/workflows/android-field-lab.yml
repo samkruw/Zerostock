@@ -38,7 +38,7 @@ jobs:
           set -euo pipefail
           node --experimental-sqlite --test cloud-build/track-gateway/track-warehouse-movement.test.mjs cloud-build/track-gateway/android-warehouse-sync.test.mjs cloud-build/field-lab/model.test.mjs
           src="$RUNNER_TEMP/zerostock-field-lab/src"
-          node cloud-build/restore-source.mjs "$src" 6.0.0-beta.18
+          node cloud-build/restore-source.mjs "$src" 6.0.0-beta.19
           config="$RUNNER_TEMP/field-fixture.json"
           printf '%s\n' '{"apiKey":"fixture-not-a-live-key","authDomain":"zerostock-v6-pilot-demo1.firebaseapp.com","databaseURL":"https://zerostock-v6-pilot-demo1-default-rtdb.europe-west1.firebasedatabase.app","projectId":"zerostock-v6-pilot-demo1","messagingSenderId":"1234","appId":"1:1234:web:0123456789abc"}' > "$config"
           printf 'ZS_SRC=%s\nZEROSTOCK_PILOT_FIREBASE_CONFIG=%s\n' "$src" "$config" >> "$GITHUB_ENV"
@@ -54,7 +54,7 @@ jobs:
       - name: Prepare native project and isolate app ID
         working-directory: ${{ env.ZS_SRC }}
         env:
-          ZEROSTOCK_VERSION_NAME: 6.0.0-beta.18
+          ZEROSTOCK_VERSION_NAME: 6.0.0-beta.19
           ZEROSTOCK_VERSION_CODE: ${{ github.run_number }}
         run: |
           npx cap add android
@@ -86,7 +86,7 @@ jobs:
           [[ -n "$PILOT_KEYSTORE" && -n "$PILOT_ALIAS" && -n "$PILOT_STOREPASS" && -n "$PILOT_KEYPASS" ]]
           [[ "$EXPECTED_PILOT_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]
           printf '%s' "$PILOT_KEYSTORE" | base64 --decode > "$keystore"
-          out="ZeroStock-Testlabor-beta18.apk"
+          out="ZeroStock-Testlabor-beta19.apk"
           export PILOT_STOREPASS PILOT_KEYPASS
           toolpath="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           "$toolpath/apksigner" sign --ks "$keystore" --ks-key-alias "$PILOT_ALIAS" --ks-pass env:PILOT_STOREPASS \
@@ -99,19 +99,22 @@ jobs:
           grep -Fxq 'Verified using v2 scheme (APK Signature Scheme v2): true' <<<"$sig"
           [[ "$cert" == "${EXPECTED_PILOT_SHA256,,}" ]]
           badging="$("$toolpath/aapt" dump badging "$out")"
-          grep -Fq "package: name='ch.zerogen.zerostock.fieldlab' versionCode='$GITHUB_RUN_NUMBER' versionName='6.0.0-beta.18'" <<<"$badging"
+          grep -Fq "package: name='ch.zerogen.zerostock.fieldlab' versionCode='$GITHUB_RUN_NUMBER' versionName='6.0.0-beta.19'" <<<"$badging"
           if grep -q 'application-debuggable' <<<"$badging"; then exit 1; fi
           if grep -q 'android.permission.INTERNET' <<<"$badging"; then exit 1; fi
           grep -Fq 'android.permission.CAMERA' <<<"$badging"
           grep -Fq "application-label:'ZeroStock Testlabor'" <<<"$badging"
           python3 "$GITHUB_WORKSPACE/.github/scripts/v6-apk-assets.py" . "$out"
+          assets="$(mktemp -d)"
+          unzip -q "$out" assets/public/index.html assets/public/container-track.js -d "$assets"
+          node --experimental-sqlite field-lab/apk-startup.mjs "$assets/assets/public"
           sha256sum "$out" > "$out.sha256"
           sha256sum -c "$out.sha256"
           printf 'APK_FILE=%s\n' "$out" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ZeroStock-Testlabor-beta18
+          name: ZeroStock-Testlabor-beta19
           path: |
             ${{ env.ZS_SRC }}/${{ env.APK_FILE }}
             ${{ env.ZS_SRC }}/${{ env.APK_FILE }}.sha256
