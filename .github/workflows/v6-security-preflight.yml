@@ -40,3 +40,30 @@ jobs:
             cloud-build/device-access/approval-ui.test.mjs
   database-rules:
     uses: ./.github/workflows/database-rules.yml
+  device-enrollment-emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install locked Firebase dependencies
+        run: |
+          npm ci --prefix cloud-build/track-gateway --no-audit --no-fund
+          npm ci --prefix cloud-build/rules-tests --no-audit --no-fund
+      - name: Test device approval using only local demo Firebase
+        working-directory: cloud-build/track-gateway
+        env:
+          CI: 'true'
+          FIREBASE_EMULATORS_PATH: ${{ runner.temp }}/firebase-emulators
+        run: |
+          ../rules-tests/node_modules/.bin/firebase emulators:exec \
+            --config firebase.device-approval.json --project demo-zerostock-device-approval \
+            --only auth,database --non-interactive 'node --test device-approval.firebase-smoke.mjs'

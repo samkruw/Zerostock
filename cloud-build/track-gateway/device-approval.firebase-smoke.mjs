@@ -1,0 +1,96 @@
+// Run ONLY with the standalone Auth/RTDB demo configuration, never a live host.
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {createHash,webcrypto,randomUUID,generateKeyPairSync,sign} from 'node:crypto';
+import {initializeApp,deleteApp} from 'firebase-admin/app';
+import {getAuth} from 'firebase-admin/auth';
+import {getDatabase} from 'firebase-admin/database';
+import {createApprovalClient} from '../device-access/approval-client.mjs';
+import {createEmulatedApprovalHandler} from './device-approval-firebase.mjs';
+import {deviceEnrollmentKey} from './device-approval-service.mjs';
+
+const authHost=process.env.FIREBASE_AUTH_EMULATOR_HOST||'';
+const dbHost=process.env.FIREBASE_DATABASE_EMULATOR_HOST||'';
+for(const host of [authHost,dbHost])assert.match(host,/^(127\.0\.0\.1|localhost):[1-9][0-9]{0,4}$/,'Use local emulators only.');
+const projectId='demo-zerostock-device-approval',origin='https://demo.zerostock.test';
+async function key(){
+  const pair=await webcrypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']);
+  const raw=Buffer.from(await webcrypto.subtle.exportKey('spki',pair.publicKey));
+  return {deviceId:createHash('sha256').update(raw).digest('base64url'),publicKey:raw.toString('base64url'),
+    sign:async s=>Buffer.from(await webcrypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},
+      pair.privateKey,new TextEncoder().encode(s))).toString('base64url')};
+}
+test('real demo email login, new browser request, atomic admin approval and device revocation',async t=>{
+  const app=initializeApp({projectId,databaseURL:'https://'+projectId+'.firebaseio.com',
+    credential:{getAccessToken:async()=>({access_token:'owner',expires_in:3600})}},'device-approval-smoke');
+  const db=getDatabase(app),auth=getAuth(app);
+  const {handle,close}=createEmulatedApprovalHandler({app,allowedOrigins:[origin]});
+  t.after(async()=>{close();await deleteApp(app);});
+  assert.throws(()=>createEmulatedApprovalHandler({app,allowedOrigins:[origin],env:{}}),/isolierte/);
+  const fresh=async label=>{
+    const nonce=randomUUID(),email=label+'-'+nonce+'@example.invalid',password=randomUUID()+'.Xy9';
+    const account=await auth.createUser({email,password});
+    const r=await fetch('http://'+authHost+'/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password,returnSecureToken:true})});
+    assert.equal(r.status,200);
+    const token=(await r.json()).idToken;
+    assert.equal((await auth.verifyIdToken(token,true)).uid,account.uid);
+    return {uid:account.uid,getIdToken:async()=>token};
+  };
+  const localDatabase='http://'+dbHost;
+  const installed=await fetch(localDatabase+'/.settings/rules.json?ns='+projectId,{method:'PUT',
+    headers:{Authorization:'Bearer owner','Content-Type':'application/json'},
+    body:JSON.stringify({rules:{'.read':false,'.write':false}})});
+  assert.equal(installed.status,200);
+  const admin=await fresh('admin'),staff=await fresh('staff');
+  const adminKey=await key(),staffKey=await key();
+  const root=db.ref('deviceAccess');
+  const master=deviceEnrollmentKey(admin.uid,adminKey.deviceId),candidate=deviceEnrollmentKey(staff.uid,staffKey.deviceId);
+  // Local demo only: seed the first trusted admin. No network bootstrap endpoint.
+  await root.set({users:{[admin.uid]:{name:'Demo Admin',role:'admin',active:true},[staff.uid]:{name:'Demo Team',role:'employee',active:true}},
+    devices:{[master]:{uid:admin.uid,deviceId:adminKey.deviceId,publicKey:adminKey.publicKey,platform:'browser',label:'Admin',active:true}}});
+  const client=(user,k)=>createApprovalClient({projectId,getUser:()=>user,identity:async()=>k,sign:k.sign,
+    send:async({idToken,message,signature})=>{
+      const r=await handle(new Request(origin+'/device-approvals',{method:'POST',headers:{
+        Origin:origin,Authorization:'Bearer '+idToken,'Content-Type':'application/json'
+      },body:JSON.stringify({message,signature})}));
+      if(!r.ok)throw Object.assign(new Error('Approval response denied'),{status:r.status});
+      return r.json();
+    }
+  });
+  const manager=client(admin,adminKey),user=client(staff,staffKey);
+  await assert.rejects(user.list(),{status:403});
+  const req=await user.request({label:'Browser Team',platform:'browser'});
+  assert.equal(req.status,'pending');
+  const row=(await manager.list()).requests[0];
+  assert.equal(row.code,req.code);
+  const pair=await Promise.allSettled([manager.approve(row.requestId),manager.approve(row.requestId)]);
+  assert.equal(pair.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(pair.find(r=>r.status==='rejected').reason.status,409);
+  assert.deepEqual(await user.status(),{status:'approved'});
+  assert.equal((await root.child('devices/'+candidate+'/active').get()).val(),true);
+  const directURL=new URL(localDatabase+'/deviceAccess/devices/'+candidate+'/active.json');
+  directURL.searchParams.set('ns',projectId);directURL.searchParams.set('auth',await staff.getIdToken());
+  const direct=await fetch(directURL,
+    {method:'PUT',headers:{'Content-Type':'application/json'},
+      body:'false'});
+  assert([401,403].includes(direct.status),'expected direct write denial, HTTP '+direct.status);
+  assert.equal((await root.child('devices/'+candidate+'/active').get()).val(),true);
+  await manager.revoke(candidate);
+  assert.deepEqual(await user.status(),{status:'revoked'});
+  const androidPair=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+  const raw=androidPair.publicKey.export({type:'spki',format:'der'});
+  const androidKey={deviceId:createHash('sha256').update(raw).digest('base64url'),
+    publicKey:raw.toString('base64url'),sign:async message=>sign('sha256',Buffer.from(message),androidPair.privateKey).toString('base64url')};
+  const phone=client(staff,androidKey);
+  const phoneRequest=await phone.request({label:'Android Test',platform:'android'});
+  const phoneRow=(await manager.list()).requests.find(item=>item.platform==='android');
+  assert.equal(phoneRow.code,phoneRequest.code);
+  assert.equal((await manager.approve(phoneRow.requestId)).status,'approved');
+  assert.deepEqual(await phone.status(),{status:'approved'});
+  assert.deepEqual(await user.status(),{status:'revoked'});
+  await auth.updateUser(staff.uid,{disabled:true});
+  await assert.rejects(user.status(),{status:401});
+  assert.equal((await root.child('devices/'+candidate+'/active').get()).val(),false);
+  assert.equal((await db.ref('cartons').get()).exists(),false);
+});

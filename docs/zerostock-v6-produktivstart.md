@@ -30,3 +30,5 @@ Im Vorbereitungszweig gibt es einen Prüfer für einen aktiven Mitarbeiter mit f
 ## Stand Gerätefreigabe
 
 Der Vorbereitungszweig enthält das Menü, die Antragssicht mit automatischer Statusabfrage, den konfigurierbaren HTTP-Adapter und den serverseitigen Ablauf. Nur ein aktives Admin-Konto auf einem bereits freigegebenen Gerät kann bestätigen oder sperren. Die Sperre nutzt denselben Gerätedatensatz wie der Prüfer für Browserbuchungen. Das letzte Admin-Gerät wird nicht versehentlich ausgesperrt. Die Tests verknüpfen Oberfläche, Client und Server gegen Testdaten. Die Anbindung an produktive Authentifizierung, Schlüsselverwaltung und Storage-Transaktion sowie die Aktivierung im gebauten Client stehen aus. Keine Produktivänderung, kein Piloten-Update.
+
+Der Freigabedienst läuft nun für das isolierte Firebase-Demoprojekt mit echter E-Mail/Passwort-Anmeldung im Auth-Emulator und atomarer Speicherung im RTDB-Emulator. Dabei werden Freigabe, Mehrfachbestätigung, Sperre, gesperrtes Konto und verweigerter Direktzugriff geprüft. Ein Produktiv-Adapter, ein Test in einem signierten App-Build und das erste freigegebene reale Admin-Gerät sind noch nicht eingerichtet.

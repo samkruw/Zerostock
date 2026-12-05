@@ -1,20 +1,22 @@
 // Keep a live server-side snapshot so Firebase's first transaction callback has
 // the actual grants instead of an empty local cache.
-export function createFirebaseRepository(database){
-  const root=database.ref('containerTrack');
-  let ready;
+export function createFirebaseRepository(database,path='containerTrack'){
+  const root=database.ref(path);
+  let ready,listener;
   function warm(){
     if(!ready)ready=new Promise((resolve,reject)=>{
       const receive=()=>resolve();
+      listener=receive;
       root.on('value',receive,error=>{
         root.off('value',receive);
-        ready=undefined;
+        ready=undefined;listener=undefined;
         reject(error);
       });
     });
     return ready;
   }
   return {
+    close(){if(listener)root.off('value',listener);ready=undefined;listener=undefined;},
     async transact(work){
       await warm();
       let result,failure;
