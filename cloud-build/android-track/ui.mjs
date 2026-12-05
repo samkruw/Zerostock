@@ -629,6 +629,14 @@ export function mountTrack(root, context) {
     };
     const ocrSuggestions=element('div','actions');row.append(ocrSuggestions);
     button(row,'Etikett scannen',async()=>{await approve('write');ocrSuggestions.replaceChildren();const value=await context.scanSerial();valid();if(value)picker.manual(value);});
+    button(row,'Schild live scannen',async()=>{
+      await approve('photos','write');
+      ocrSuggestions.replaceChildren();
+      const number=await media.scanLivePlate();valid();
+      if(!number)return;
+      picker.manual(number);
+      notice.textContent='Seriennummer erkannt. Bitte vor dem Übernehmen prüfen.';
+    },{permit:'photos'});
     button(row,'Schild per OCR lesen',async()=>{
       await approve('photos','write');ocrSuggestions.replaceChildren();
       const text=await media.recognizePlate();valid();

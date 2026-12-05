@@ -14,7 +14,7 @@ class Element {
 }
 const documentBefore=globalThis.document, intervalBefore=globalThis.setInterval, clearBefore=globalThis.clearInterval, dateBefore=Date.now;
 afterEach(()=>{globalThis.document=documentBefore;globalThis.setInterval=intervalBefore;globalThis.clearInterval=clearBefore;Date.now=dateBefore;});
-function setup({ocr='CT\n00235\nLabel 0003',dueAt=10100,photoFixture=false,cancelCamera=false,legacyOrder,stockArticles,delivery=false,stockOut}={}){
+function setup({ocr='CT\n00235\nLabel 0003',dueAt=10100,photoFixture=false,cancelCamera=false,legacyOrder,stockArticles,delivery=false,stockOut,liveSerial=''}={}){
   const root=new Element();let now=10000,tick,saved=[],cancelled=[],captures=[];
   let timer={id:'timer',kt:'KT0007',reference:'A001',createdAt:1,dueAt,confirmedAt:null};
   let job={jobId:'id',kt:'KT0007',reference:'R001',mode:delivery?'delivery':'return',returnMeta:legacyOrder?{order:legacyOrder}:{},containers:[{number:'',type:'400',photos:{}}],revision:1};
@@ -29,7 +29,7 @@ function setup({ocr='CT\n00235\nLabel 0003',dueAt=10100,photoFixture=false,cance
     saveTimer:async update=>{timer=update;saved.push(update);return update;},
     saveJob:async(_kt,updated)=>{job={...updated,revision:job.revision+1};saved.push(structuredClone(job));return job;}
   };
-  const unmount=mountTrack(root,{store,media:{recognizePlate:async()=>ocr,cancelLogger:async t=>cancelled.push(t.id),capturePhoto:async info=>{captures.push({info,number:job.containers[0].number});return cancelCamera?null:{contentHash:'test',capturedAt:11100};}},
+  const unmount=mountTrack(root,{store,media:{scanLivePlate:async()=>liveSerial,recognizePlate:async()=>ocr,cancelLogger:async t=>cancelled.push(t.id),capturePhoto:async info=>{captures.push({info,number:job.containers[0].number});return cancelCamera?null:{contentHash:'test',capturedAt:11100};}},
     user:{uid:'u'},can:()=>true,approve:async()=>true,getCartons:()=>stockArticles??(photoFixture?[{id:'type400',article:'400',name:'Test',kind:'container'}]:[]),getMovements:()=>[],
     ...(photoFixture?{bookReturn:async()=>({pending:false})}:{}),...(stockOut?{bookDelivery:stockOut}:{})});
   const named=text=>root.query(e=>e.textContent===text);
@@ -295,4 +295,20 @@ test('order detail keeps documentary status and collapses secondary history',asy
     await view.press('‹ Alle Aufträge');
     assert(view.named('1 Vorgang'));
   }finally{view.unmount();}
+});
+
+test('live scanning preserves leading zeros, and does not save or overwrite on cancel',async()=>{
+  for(const [liveSerial,expected] of [['00401','00401'],['','0400']]){
+    const view=setup({liveSerial});try{
+      await new Promise(setImmediate);
+      await view.press('KT0007');
+      await view.press('Retoure');
+      const serial=view.named('Seriennummer vom Etikett');
+      const input=view.root.query(e=>e.tagName==='label'&&e.children.includes(serial)).children.at(-1);
+      input.value='0400';
+      await view.press('Schild live scannen');
+      assert.equal(input.value,expected);
+      assert.equal(view.saved.length,0);
+    }finally{view.unmount();}
+  }
 });

@@ -3,7 +3,8 @@ import path from 'node:path';
 
 const android=path.resolve(process.argv[2]);
 const folder=path.join(android,'app/src/main/java/ch/zerogen/zerostock');
-await copyFile(new URL('./TrackMediaPlugin.java',import.meta.url),path.join(folder,'TrackMediaPlugin.java'));
+for(const file of ['TrackMediaPlugin.java','TrackLiveScanActivity.java','StablePlate.java'])
+  await copyFile(new URL('./'+file,import.meta.url),path.join(folder,file));
 async function insert(file,marker,check,addition) {
   const source=await readFile(file,'utf8');
   if(source.includes(check))return;
@@ -11,6 +12,13 @@ async function insert(file,marker,check,addition) {
   await writeFile(file,source.replace(marker,addition));
 }
 await insert(path.join(android,'app/build.gradle'),'dependencies {','com.google.mlkit:text-recognition:','dependencies {\n    implementation "com.google.mlkit:text-recognition:16.0.1"');
+const gradle=path.join(android,'app/build.gradle');
+const camera=['camera-core','camera-camera2','camera-lifecycle','camera-view']
+  .map(name=>'    implementation "androidx.camera:'+name+':1.5.2"').join('\n');
+await insert(gradle,'dependencies {','androidx.camera:camera-view:', 'dependencies {\n'+camera);
+await insert(path.join(android,'app/src/main/AndroidManifest.xml'),'</application>',
+  'android:name=".TrackLiveScanActivity"',
+  '<activity android:name=".TrackLiveScanActivity" android:exported="false" />\n    </application>');
 const activity=path.join(folder,'MainActivity.java');
 const java=await readFile(activity,'utf8');
 const register='registerPlugin(TrackMediaPlugin.class);';

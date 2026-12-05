@@ -64,6 +64,11 @@ export function createMedia({uid,isCurrent,approve}){
       const blob=await read(photo);current();
       const url=URL.createObjectURL(blob);urls.add(url);return url;
     },
+    async scanLivePlate(){
+      await permit('photos');
+      const result=await native.scanLive();current();
+      return /^[0-9]{4,12}$/.test(result?.serial||'')?result.serial:'';
+    },
     async recognizePlate(){await permit('photos');const result=await native.capture({ocr:true});current();return result.text||'';},
     async exportJob(job,{includeWorkbook=true,asArchive=false}={}){
       await permit('export');
