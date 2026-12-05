@@ -1,0 +1,38 @@
+name: ZeroStock V6 security preflight
+
+on:
+  push:
+    branches: [feat/v6-production-readiness]
+  pull_request:
+    branches: [feat/v6-pilot-kt-sync, feat/v6-production-readiness]
+    paths:
+      - .github/workflows/v6-security-preflight.yml
+      - .github/workflows/database-rules.yml
+      - cloud-build/android-track/**
+      - cloud-build/track-gateway/**
+      - cloud-build/rules-tests/**
+      - cloud-build/overrides/database.rules.json
+      - docs/pilot-database.rules.json
+
+permissions:
+  contents: read
+
+jobs:
+  gateway:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test server authorization and device revocation with fixtures
+        run: |
+          node --experimental-sqlite --test \
+            cloud-build/track-gateway/pilot-device.test.mjs \
+            cloud-build/track-gateway/service.test.mjs \
+            cloud-build/track-gateway/worker.test.mjs
+  database-rules:
+    uses: ./.github/workflows/database-rules.yml
