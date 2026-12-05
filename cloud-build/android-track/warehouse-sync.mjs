@@ -2,21 +2,13 @@
 export const warehouseStagingEndpoint='https://warehouse-staging.zerostock.invalid/warehouse-staging';
 const encode=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const error=code=>Object.assign(Error(code),{code});
-const fails={missing:'CARTON_NOT_FOUND',conflict:'ID_COLLISION_OR_MOVEMENT_MISMATCH',serials:'INVALID_CONTAINER_SERIAL',insufficient:'INSUFFICIENT_STOCK_SERVER'};
-export function androidWarehouseMovementClient({getUser,projectId,getDevice,sign,request=fetch}){
-  return async move=>{
-    const uid=move?.userId;
+const fails={stale:'WAREHOUSE_JOB_STALE','not-ready':'WAREHOUSE_JOB_NOT_READY',missing:'CARTON_NOT_FOUND',conflict:'ID_COLLISION_OR_MOVEMENT_MISMATCH',serials:'INVALID_CONTAINER_SERIAL',insufficient:'INSUFFICIENT_STOCK_SERVER'};
+export function createAndroidWarehouseTransport({getUser,projectId,getDevice,sign,request=fetch}){
+  return async (uid,operation,expectedMovement)=>{
     const actor=()=>{const user=getUser();if(!uid||user?.uid!==uid)throw error('AUTH_ACTOR_MISMATCH');return user;};
     const idToken=await actor().getIdToken();actor();
     const {deviceId:browserId}=await getDevice();actor();
     if(!/^[A-Za-z0-9_-]{43}$/.test(browserId||''))throw error('WAREHOUSE_ACCESS_PENDING');
-    const operation={type:move.type,articleId:move.cartonId,operationId:move.id,
-      qty:move.qty,expectedArticle:move.article,clientTs:move.ts,
-      ...(move.articleKind?{articleKind:move.articleKind}:{}),
-      ...(move.externalRef?{externalRef:move.externalRef}:{}),
-      ...(move.serialNumbers?{serialNumbers:move.serialNumbers,serialOrigins:move.serialOrigins}:{}),
-      ...(move.reason?{reason:move.reason}:{}),...(move.note?{note:move.note}:{}),
-      ...(move.partner?{partner:move.partner}:{}),...(move.reference?{reference:move.reference}:{})};
     const body=JSON.stringify(operation);
     async function send(message,signature){
       actor();
@@ -40,8 +32,38 @@ export function androidWarehouseMovementClient({getUser,projectId,getDevice,sign
     const signature=await sign(JSON.stringify(['zerostock.device-approval.v1',projectId,uid,idToken,proof]));
     const result=await send({action:'commit',browserId,body,challengeId:c.challengeId},signature);
     if(fails[result.status])throw error(fails[result.status]);
-    if(!['booked','duplicate'].includes(result.status)||result.movementId!==move.id||
+    if(!['booked','duplicate'].includes(result.status)||result.movementId!==expectedMovement||
        !Number.isSafeInteger(result.stock)||result.stock<0)throw error('WAREHOUSE_SYNC_RETRY');
     return {serverId:result.movementId,stockAfter:result.stock};
+  };
+}
+
+export function androidWarehouseMovementClient(options){
+  const perform=createAndroidWarehouseTransport(options);
+  return move=>{
+    const operation={type:move.type,articleId:move.cartonId,operationId:move.id,
+      qty:move.qty,expectedArticle:move.article,clientTs:move.ts,
+      ...(move.articleKind?{articleKind:move.articleKind}:{}),
+      ...(move.externalRef?{externalRef:move.externalRef}:{}),
+      ...(move.serialNumbers?{serialNumbers:move.serialNumbers,serialOrigins:move.serialOrigins}:{}),
+      ...(move.reason?{reason:move.reason}:{}),...(move.note?{note:move.note}:{}),
+      ...(move.partner?{partner:move.partner}:{}),...(move.reference?{reference:move.reference}:{})};
+    return perform(move.userId,operation,move.id);
+  };
+}
+export function androidTrackWarehouseBookingClient(options){
+  const perform=createAndroidWarehouseTransport(options);
+  return async({id,jobId,index,revision,mode},uid)=>{
+    try{
+      await perform(uid,{type:'track',jobId,index,revision,mode},id);
+      return {pending:false};
+    }catch(e){
+      const messages={WAREHOUSE_JOB_STALE:'Vorgang erneut öffnen und prüfen.',WAREHOUSE_JOB_NOT_READY:'Vorgang zuerst fertig dokumentieren.',
+        INVALID_CONTAINER_SERIAL:'Seriennummer oder Lagerstatus prüfen.',CARTON_NOT_FOUND:'Containerartikel oder Auftrag nicht verfügbar.',
+        ID_COLLISION_OR_MOVEMENT_MISMATCH:'Buchung gehört bereits zu einem anderen Container.',
+        INSUFFICIENT_STOCK_SERVER:'Container ist nicht im Lager.',WAREHOUSE_ACCESS_PENDING:'Gerätefreigabe oder Berechtigung fehlt.'};
+      if(messages[e.code])throw Object.assign(Error(messages[e.code]),{code:e.code});
+      throw Error('Buchung konnte nicht bestätigt werden. Vorgang erneut öffnen und dieselbe Buchung prüfen.');
+    }
   };
 }

@@ -39,7 +39,7 @@ export function createBrowserStockService({projectId,verifyIdToken,repository,no
         const issued=Object.values(challenges);
         if(issued.length>=120||issued.filter(c=>c.uid===actorUid).length>=8)fail(429,'Zu viele offene Anfragen.');
         const challenge=issueBookingChallenge({projectId,actorUid,browserId,body,now:time});
-        challenges[challenge.challengeId]={...challenge,platform,...(prepare?{scope:prepare(state,command)||null}:{})};
+        challenges[challenge.challengeId]={...challenge,platform,...(prepare?{scope:prepare(state,command,actorUid,user)||null}:{})};
         return challenge;
       }
       const checked=authorizeBrowserBooking({state:{users:state.users,devices:state.devices,browserChallenges:challenges},projectId,

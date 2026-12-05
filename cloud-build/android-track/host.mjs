@@ -1,5 +1,5 @@
 import {Capacitor,registerPlugin} from '@capacitor/core';
-import {androidWarehouseMovementClient} from './warehouse-sync.mjs';
+import {androidWarehouseMovementClient,androidTrackWarehouseBookingClient} from './warehouse-sync.mjs';
 import {createPilotApprovalClient} from './pilot-approval-client.mjs';
 import {attachZeroStockDeviceAccess} from '../device-access/approval-ui.mjs';
 import {formatOperationDate,jobDate} from './job-date.mjs';
@@ -42,10 +42,13 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
   const tabs = document.querySelectorAll('[data-track-tab]');
   const config = __ZEROSTOCK_TRACK_CONFIG__;
   const getUser = () => shell.state().firebase?.auth?.currentUser;
+  let stageTrackBooking;
   if(config.warehouseStaging===true&&Capacitor.getPlatform()==='android'&&/^demo-zerostock-[a-z0-9-]+$/.test(config.pilotProjectId||'')){
     const device=registerPlugin('TrackPilotDevice');
-    window.zeroStockWarehouseStaging=androidWarehouseMovementClient({getUser,projectId:config.pilotProjectId,
-      getDevice:()=>device.publicIdentity(),sign:async payload=>(await device.sign({payload})).signature});
+    const options={getUser,projectId:config.pilotProjectId,
+      getDevice:()=>device.publicIdentity(),sign:async payload=>(await device.sign({payload})).signature};
+    window.zeroStockWarehouseStaging=androidWarehouseMovementClient(options);
+    stageTrackBooking=androidTrackWarehouseBookingClient(options);
   }
   const gateway = createGatewayClient({getUser,endpoint:config.endpoint,cloudProjectNumber:config.cloudProjectNumber,pilotProjectId:config.pilotProjectId});
   const approvalClient=createPilotApprovalClient({getUser,endpoint:config.endpoint,pilotProjectId:config.pilotProjectId});
@@ -167,7 +170,12 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
               throw Error('Lagerzuordnung noch nicht bestätigt. Retoure erneut öffnen.');
           }
           if(!s.can('write')||!s.can('photos'))throw Error('Berechtigung fehlt.');
-          return shell.bookReturn({id:returnMovementId(current,index),cartonId:target.id,kt:current.kt,number:c.number},s.uid);
+          const id=returnMovementId(current,index);
+          if(config.warehouseStaging===true){
+            if(!stageTrackBooking)throw Error('Getrennter Buchungsdienst nicht verfügbar.');
+            return stageTrackBooking({id,jobId:current.jobId,index,revision:current.revision,mode:'return'},s.uid);
+          }
+          return shell.bookReturn({id,cartonId:target.id,kt:current.kt,number:c.number},s.uid);
         }} : {}),
         ...(config.pilotProjectId && shell.bookDelivery ? {bookDelivery:async(job,index)=>{
           await s.approve('write');
@@ -189,7 +197,12 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
               throw Error('Lagerzuordnung noch nicht bestätigt. Lieferung erneut öffnen.');
           }
           if(!s.can('write'))throw Error('Berechtigung fehlt.');
-          return shell.bookDelivery({id:returnMovementId(current,index),cartonId:target.id,kt:current.kt,number:c.number},s.uid);
+          const id=returnMovementId(current,index);
+          if(config.warehouseStaging===true){
+            if(!stageTrackBooking)throw Error('Getrennter Buchungsdienst nicht verfügbar.');
+            return stageTrackBooking({id,jobId:current.jobId,index,revision:current.revision,mode:'delivery'},s.uid);
+          }
+          return shell.bookDelivery({id,cartonId:target.id,kt:current.kt,number:c.number},s.uid);
         }} : {}),
         ...(config.pilotProjectId?{canCorrectDate:()=>s.grant?.features?.dateCorrection===true,
           correctDate:async(job,date)=>{

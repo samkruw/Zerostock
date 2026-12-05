@@ -166,6 +166,14 @@ export function createTrackService({verifyIdToken,decodeIntegrity,verifyDevice,r
       const oldBody=previous?JSON.parse(previous.bodyJSON):null;
       if(input.kind==='job'&&!rights.photos&&photoState(input.body)!==photoState(oldBody))fail(403,'Fotoberechtigung fehlt.');
       if(input.kind==='job'){
+        const locked=state.bookedWarehouseSlots?.[digest(input.id)];
+        for(const [index,receipt] of Object.entries(locked||{})){
+          const c=input.body.containers[index],before=oldBody?.containers?.[index];
+          if(!c||c.number!==before?.number||c.cartonId!==receipt.cartonId||c.type!==before?.type||
+             input.body.createdAt!==oldBody?.createdAt||input.body.mode!==oldBody?.mode||
+             input.body.kt!==receipt.order||(receipt.type==='in'&&!c.completedAt))
+            fail(409,'Gebuchte Containerdaten können nicht geändert werden.');
+        }
         if(oldBody&&(oldBody.operationDate!==undefined||input.body.operationDate!==undefined)&&(oldBody.operationDate!==input.body.operationDate||
            oldBody.createdAt!==input.body.createdAt||oldBody.reference!==input.body.reference||oldBody.mode!==input.body.mode))
           fail(409,'Datierte Vorgangsidentität darf nicht überschrieben werden.');

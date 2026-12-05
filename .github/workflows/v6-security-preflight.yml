@@ -2,7 +2,7 @@ name: ZeroStock V6 security preflight
 
 on:
   push:
-    branches: [feat/v6-production-readiness, feat/v6-browser-approval, feat/v6-browser-stock, feat/v6-warehouse-staging, feat/v6-android-warehouse-staging]
+    branches: [feat/v6-production-readiness, feat/v6-browser-approval, feat/v6-browser-stock, feat/v6-warehouse-staging, feat/v6-android-warehouse-staging, feat/v6-track-warehouse-staging]
   pull_request:
     branches: [feat/v6-pilot-kt-sync, feat/v6-production-readiness]
     paths:
@@ -37,6 +37,7 @@ jobs:
             cloud-build/track-gateway/pilot-device.test.mjs \
             cloud-build/track-gateway/service.test.mjs \
             cloud-build/track-gateway/worker.test.mjs \
+            cloud-build/track-gateway/track-warehouse-movement.test.mjs \
             cloud-build/track-gateway/android-warehouse-sync.test.mjs \
             cloud-build/overrides/scripts/test-offline-articles.mjs \
             cloud-build/track-gateway/browser-warehouse.test.mjs \

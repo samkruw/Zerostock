@@ -1,3 +1,4 @@
+import {trackCommand,prepareTrackMovement,applyTrackMovement} from './track-warehouse-movement.mjs';
 import {createHash} from 'node:crypto';
 import {articleKind,applyStockMovement,createMovementMetadata,parseSerialNumbers,sameMovementIdentity,validateMovement} from '../overrides/src/articles.mjs';
 import {createBrowserStockService} from './browser-stock-service.mjs';
@@ -16,6 +17,7 @@ function parse(body,platform){
   if(!value||typeof value!=='object'||Array.isArray(value))fail(400,'Ungültige Lagerbuchung.');
   const {type,articleId,operationId,qty,serialNumbers,reason,note,partner,reference,serialOrigins,expectedArticle,clientTs,externalRef,articleKind:expectedKind}=value;
   const native=platform==='android';
+  if(native&&type==='track')return trackCommand(value);
   if(!native&&type==='list'&&Object.keys(value).length===1)return {type};
   const fields=['type','articleId','operationId','qty','serialNumbers','reason','note','partner','reference'];
   if(native)fields.push('serialOrigins','expectedArticle','clientTs','articleKind','externalRef');
@@ -38,7 +40,8 @@ function usable(id,a){
   return cartonKey(id)&&a?.id===id&&a.active!==false&&strictText(a.article,120)&&a.article.length>0&&articleKind(a)!=='unknown'&&
     strictText(a.name,200)&&Number.isSafeInteger(a.stock)&&a.stock>=0;
 }
-function prepare(state,command){
+function prepare(state,command,actorUid,user){
+  if(command.type==='track')return prepareTrackMovement(state,command,actorUid,user);
   if(command.type==='list'||!Array.isArray(command.serialNumbers))return null;
   const a=own(state.cartons,command.articleId);
   if(!usable(command.articleId,a)||articleKind(a)!=='container')return null;
@@ -46,6 +49,7 @@ function prepare(state,command){
   catch{return null;}
 }
 function apply(state,{command,body,actorUid,user,time,scope,platform}){
+  if(command.type==='track')return applyTrackMovement(state,{command,actorUid,user,time,scope});
   if(command.type==='list'){
     const articles=Object.entries(state.cartons||{}).filter(([id,a])=>usable(id,a)).map(([id,a])=>articleView(id,a));
     if(articles.length>250)fail(503,'Staging-Artikelgrenze erreicht.');

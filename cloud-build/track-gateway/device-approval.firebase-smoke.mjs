@@ -1,7 +1,8 @@
 import {createStagedWarehouseService} from './browser-warehouse-service.mjs';
 import {warehouseGatewayOnlyRules} from './warehouse-rules-policy.mjs';
 import {createBrowserStockService} from './browser-stock-service.mjs';
-import {androidWarehouseMovementClient,warehouseStagingEndpoint} from '../android-track/warehouse-sync.mjs';
+import {returnMovementId} from '../android-track/return-stock.mjs';
+import {androidTrackWarehouseBookingClient,androidWarehouseMovementClient,warehouseStagingEndpoint} from '../android-track/warehouse-sync.mjs';
 import {bookingProofBytes} from './browser-booking-policy.mjs';
 import {createRestTrackRepository} from './worker-firebase.mjs';
 // Run ONLY with the standalone Auth/RTDB demo configuration, never a live host.
@@ -164,6 +165,26 @@ test('real demo email login, new browser request, atomic admin approval and devi
   assert.deepEqual(await androidClient(androidMove),{serverId:androidMove.id,stockAfter:2});
   assert.equal((await db.ref('cartons/BOX/stock').get()).val(),2);
   assert.equal((await db.ref('movements/'+androidMove.id+'/stockAfter').get()).val(),2);
+  const kt='KT0007',jobId=randomUUID(),createdAt=Date.now()-500;
+  const job={jobId,kt,mode:'return',createdAt,operationDate:'2026-12-05',reference:'Demo',
+    containers:[{cartonId:'CT',number:'0003',type:'400',completedAt:createdAt+400}]};
+  const trackKey=(kind,id)=>'containerTrack/records/'+kind+':'+createHash('sha256').update(id).digest('hex');
+  await db.ref(trackKey('order',kt)).set({kind:'order',id:kt,kt,revision:1,bodyJSON:JSON.stringify({kt})});
+  await db.ref(trackKey('job',jobId)).set({kind:'job',id:jobId,kt,revision:1,bodyJSON:JSON.stringify(job)});
+  await db.ref('cartons/CT').set({id:'CT',article:'400',name:'Container',kind:'container',location:'TEST',stock:0,warn:0,min:0});
+  const trackClient=androidTrackWarehouseBookingClient({projectId,getUser:()=>admin,getDevice:async()=>androidKey,sign:androidKey.sign,
+    request:async (url,init)=>{
+      assert.equal(url,warehouseStagingEndpoint);
+      const {message,signature}=JSON.parse(init.body);
+      try{return Response.json(await sharedAndroid({idToken:init.headers.Authorization.slice(7),message,signature}));}
+      catch(error){return new Response(null,{status:error.status||503});}
+    }});
+  const receiptId=returnMovementId(job,0),trackSpec={id:receiptId,jobId,index:0,revision:1,mode:'return'};
+  assert.deepEqual(await trackClient(trackSpec,admin.uid),{pending:false});
+  assert.deepEqual(await trackClient(trackSpec,admin.uid),{pending:false});
+  assert.equal((await db.ref('cartons/CT/stock').get()).val(),1);
+  assert.deepEqual((await db.ref('movements/'+receiptId+'/serialNumbers').get()).val(),['0003']);
+  assert.equal((await db.ref('movements/'+receiptId+'/order').get()).val(),kt);
   const protectedCarton=new URL(localDatabase+'/cartons/BOX/stock.json');
   protectedCarton.searchParams.set('ns',projectId);protectedCarton.searchParams.set('auth',await admin.getIdToken());
   const directCarton=await fetch(protectedCarton,{method:'PUT',headers:{'Content-Type':'application/json'},body:'999'});

@@ -21,7 +21,7 @@ export function pilotApprovalState(root,work){
     if(deviceEnrollmentKey(row.uid,id)!==key)fail(503,'Ungültige Pilot-Gerätekennung.');
     devices[key]={...row,deviceId:id,platform:'android',label:row.label||'Android-Pilotgerät'};
   }
-  const state={...ledger,users:root.users,devices,browserStock:root.browserStockPilot,warehouse:root.warehouseBrowserGateway,cartons:root.cartons,movements:root.movements};
+  const state={...ledger,users:root.users,devices,browserStock:root.browserStockPilot,warehouse:root.warehouseBrowserGateway,cartons:root.cartons,movements:root.movements,track};
   const value=work(state);
   for(const [key,row] of Object.entries(state.devices)){
     if(row.platform==='browser'){if(Object.hasOwn(legacy,key))fail(503,'Gerätekennung bereits belegt.');browsers[key]=row;continue;}
