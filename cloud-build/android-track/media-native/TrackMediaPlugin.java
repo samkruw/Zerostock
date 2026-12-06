@@ -103,6 +103,31 @@ public class TrackMediaPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void prepareEmailPhoto(PluginCall call) {
+        try {
+            String source = call.getString("source", "");
+            String path = call.getString("path", "");
+            if (!source.matches("container-track/[A-Za-z0-9%_!~*'()-]{1,768}/photos/[a-f0-9]{64}\\.jpg") ||
+                !path.matches("container-track-share/[a-f0-9-]{36}/[^/\\\\]+\\.jpg")) {
+                throw new java.io.IOException("Ungültiger Fotoanhang.");
+            }
+            File originals = getContext().getFilesDir().getCanonicalFile();
+            File input = new File(originals, source).getCanonicalFile();
+            if (!input.equals(new File(originals, source))) throw new java.io.IOException("Ungültiger Fotopfad.");
+            File cache = getContext().getCacheDir().getCanonicalFile();
+            File target = new File(cache, path).getCanonicalFile();
+            if (!target.equals(new File(cache, path))) throw new java.io.IOException("Ungültiger Dateipfad.");
+            File folder = target.getParentFile();
+            if (!folder.isDirectory() && !folder.mkdirs()) throw new java.io.IOException("Fotoanhang kann nicht vorbereitet werden.");
+            JSObject result = new JSObject();
+            result.put("bytes", EmailPhoto.prepare(input, target));
+            call.resolve(result);
+        } catch (Exception | OutOfMemoryError e) {
+            call.reject(e instanceof java.io.IOException ? e.getMessage() : "Fotoanhang konnte nicht vorbereitet werden.");
+        }
+    }
+
+    @PluginMethod
     public void shareAttachments(PluginCall call) {
         if (sharing) {
             call.reject("Das Teilen-Menü ist bereits geöffnet.");

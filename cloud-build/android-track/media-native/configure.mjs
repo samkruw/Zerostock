@@ -3,7 +3,8 @@ import path from 'node:path';
 
 const android=path.resolve(process.argv[2]);
 const folder=path.join(android,'app/src/main/java/ch/zerogen/zerostock');
-await copyFile(new URL('./TrackMediaPlugin.java',import.meta.url),path.join(folder,'TrackMediaPlugin.java'));
+for(const name of ['TrackMediaPlugin.java','EmailPhoto.java'])
+  await copyFile(new URL('./'+name,import.meta.url),path.join(folder,name));
 async function insert(file,marker,check,addition) {
   const source=await readFile(file,'utf8');
   if(source.includes(check))return;

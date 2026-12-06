@@ -1,3 +1,4 @@
+import {mailPhotoBatchSize} from './mail-photos.mjs';
 import {isImportedJob,isReadOnlyImportedJob} from './migration.mjs';
 import {datedJobKey,datedJobId,matchingDatedJob,operationDateAt,jobDate,formatOperationDate,validOperationDate} from './job-date.mjs';
 import {startJob, stepsForMode, containerComplete, containerReadyToAdvance, captureAllowed, galleryEntries, mayExport} from './workflow.mjs';
@@ -582,9 +583,16 @@ export function mountTrack(root, context) {
     const archived=isReadOnlyImportedJob(job);
     const canShare=context.can('photos') && (job.mode!=='delivery'||archived||context.can('write'));
     if(canShare)button(footer,'XLSX und Fotos teilen',()=>exportRecord(job),
-      {permit:'export',disabled:!exportReady(job),primary:true});
-    if(canShare)button(footer,'Fotos per E-Mail teilen',()=>exportRecord(job,{includeWorkbook:false}),
-      {permit:'export',disabled:!exportReady(job)||!galleryEntries(job).length});
+      {permit:'export',disabled:!exportReady(job)});
+    const mailPhotos=galleryEntries(job).length,mailParts=Math.ceil(mailPhotos/mailPhotoBatchSize);
+    if(canShare&&mailParts<=1)button(footer,'Fotos per E-Mail teilen',()=>exportRecord(job,{includeWorkbook:false}),
+      {permit:'export',disabled:!exportReady(job)||!mailPhotos,primary:true});
+    if(canShare&&mailParts>1){
+      note(footer,'Für kleine E-Mails sind die Fotos auf '+mailParts+' Teile verteilt.');
+      for(let mailPart=0;mailPart<mailParts;mailPart++)
+        button(footer,'Fotos per E-Mail · Teil '+(mailPart+1)+'/'+mailParts,()=>exportRecord(job,{includeWorkbook:false,mailPart}),
+          {permit:'export',disabled:!exportReady(job)});
+    }
     if(canShare)button(footer,'ZIP-Archiv teilen',()=>exportRecord(job,{asArchive:true}),
       {permit:'export',disabled:!exportReady(job)||!galleryEntries(job).length});
 
@@ -716,6 +724,7 @@ export function mountTrack(root, context) {
     const archived=isReadOnlyImportedJob(record);
     const startsLogger=record.mode==='delivery'&&!archived;
     if(startsLogger)await approve('write');
+    if(options?.includeWorkbook===false)notice.textContent='Kleine Fotoanhänge werden vorbereitet …';
     await media.exportJob(record,options);
     valid();
     let warning='';
