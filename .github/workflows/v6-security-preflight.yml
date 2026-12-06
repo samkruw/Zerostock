@@ -2,7 +2,7 @@ name: ZeroStock V6 security preflight
 
 on:
   push:
-    branches: [feat/v6-production-readiness, feat/v6-browser-approval, feat/v6-browser-stock, feat/v6-warehouse-staging, feat/v6-android-warehouse-staging, feat/v6-track-warehouse-staging]
+    branches: [feat/v6-production-readiness, feat/v6-browser-approval, feat/v6-browser-stock, feat/v6-warehouse-staging, feat/v6-android-warehouse-staging, feat/v6-track-warehouse-staging, feat/v6-online-rehearsal]
   pull_request:
     branches: [feat/v6-pilot-kt-sync, feat/v6-production-readiness]
     paths:
@@ -47,6 +47,25 @@ jobs:
             cloud-build/track-gateway/device-approval-service.test.mjs \
             cloud-build/track-gateway/pilot-approval-repository.test.mjs \
             cloud-build/device-access/approval-ui.test.mjs
+  android-track-client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build and test Android modules without a deployment
+        run: |
+          src="$RUNNER_TEMP/track-client"
+          node cloud-build/restore-source.mjs "$src" 6.0.0-beta.20
+          cd "$src"
+          npm install --no-audit --no-fund
+          npm run web:build
+          npm run track:android
+          node --experimental-sqlite --test android-track/*.test.mjs
   database-rules:
     uses: ./.github/workflows/database-rules.yml
   device-enrollment-emulator:
@@ -75,7 +94,7 @@ jobs:
         run: |
           ../rules-tests/node_modules/.bin/firebase emulators:exec \
             --config firebase.device-approval.json --project demo-zerostock-device-approval \
-            --only auth,database --non-interactive 'node --test device-approval.firebase-smoke.mjs'
+            --only auth,database --non-interactive 'node --test device-approval.firebase-smoke.mjs && node --experimental-sqlite --test --test-timeout=30000 track-host.firebase-qa.mjs'
   browser-approval:
     runs-on: ubuntu-24.04
     container:

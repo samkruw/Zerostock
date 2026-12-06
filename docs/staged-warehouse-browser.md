@@ -24,3 +24,9 @@ Nur isolierte CI-/Emulator-Umgebung. Der öffentliche Pilot zeigt weiterhin TEST
 - Der Dienst bestimmt Richtung, Artikel, Seriennummer, KT und Buchungs-ID aus dem gespeicherten Vorgang. Berechtigung, aktuelle Gerätefreigabe und Vorgangs-/Serienstand werden im selben bedingten Commit geprüft. Für Retouren wird nur die Abschlussmarke übertragen; Fotos bleiben auf dem Gerät.
 - Lieferung erfordert einen vorhandenen Container im Lager. Retoure kann eine neue Seriennummer direkt einbuchen. Eine schon gebuchte Position bleibt gegen Umhängen/Umbenennen gesperrt; die separate Datumskorrektur bleibt möglich, ohne die Buchung zu wiederholen.
 - Noch keine veröffentlichte APK oder Umstellung. Unklare alte Zwischenzustände werden nicht erneut gebucht. Vor dem Feldtest den getrennten Build, die Artikelverwaltung und die übrigen direkten Schreibwege in den gemeinsamen Dienst aufnehmen oder explizit sperren.
+
+
+## Production-like Android rehearsal, still isolated
+- Device-bound Android delivery, return, and date correction are exercised without a pilot project ID in the app configuration. The demo rehearsal cannot use the production or existing pilot hostname and has no fallback to a direct write.
+- The Firebase emulator test uses real demo email/password sign-in, two separate device proofs and SQLite stores, the protected server, and the stock/journal commit. It checks duplicate protection, date propagation without a new stock movement, direct-write denial, revocation and keeping photos only on the originating device.
+- The validated Beta.20 mail path remains in this branch. There is no deployment or new APK: the demo domains deliberately do not resolve. For a phone-to-phone test, provision a separate Spark project and free Worker, pin both IDs/endpoints, approve the test devices, and ship a separately identified signed APK. Direct inventory edits and import must remain blocked until server-backed.

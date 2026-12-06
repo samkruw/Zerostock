@@ -1,5 +1,6 @@
 // This module is bundled exclusively into the installed Android asset set.
 import { registerPlugin, Capacitor } from '@capacitor/core';
+import {isWarehouseRehearsal} from './warehouse-rehearsal.mjs';
 import {pilotWorkerEndpoint} from './pilot-endpoint.mjs';
 import { SecureStorage } from '@aparajita/capacitor-secure-storage';
 
@@ -16,7 +17,9 @@ async function hash(text) {
   return btoa(String.fromCharCode(...new Uint8Array(digest))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/, '');
 }
 
-export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotProjectId}) {
+export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotProjectId,config}) {
+  if(config)({endpoint,cloudProjectNumber,pilotProjectId}=config);
+  const rehearsal=isWarehouseRehearsal(config);
   const project = String(cloudProjectNumber || '');
   let url;
   try {
@@ -25,16 +28,19 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotPr
   } catch { /* An unconfigured build cannot access protected data. */ }
   const pilot=typeof pilotProjectId==='string' && /^zerostock-v6-pilot-[a-z0-9]{3,11}$/.test(pilotProjectId);
   if (pilot && url && !pilotWorkerEndpoint(endpoint,pilotProjectId)) url=undefined;
-  const clockPlugin=pilot?pilotDevice:integrity;
+  if(config?.warehouseStaging===true&&!rehearsal)url=undefined;
+  const signedDevice=pilot||rehearsal;
+  const deviceProject=rehearsal?config.warehouseStageProjectId:pilotProjectId;
+  const clockPlugin=signedDevice?pilotDevice:integrity;
   const blocked = new Set();
   // One short, in-memory window for local UI actions. Server requests still authorize individually.
   const localApprovalMs=30_000;
   let recent,flight,epoch=0;
-  const cacheKey = uid => 'zs.track.lease.' + encodeURIComponent(url) + '.' + (pilot?pilotProjectId:project) + '.' + encodeURIComponent(uid);
+  const cacheKey = uid => 'zs.track.lease.' + encodeURIComponent(url) + '.' + (signedDevice?deviceProject:project) + '.' + encodeURIComponent(uid);
 
   function user() {
     const current = getUser();
-    if (!url || (!pilot && !/^[1-9][0-9]{0,15}$/.test(project)) || Capacitor.getPlatform() !== 'android' || !current?.uid) throw denied();
+    if (!url || (!signedDevice && !/^[1-9][0-9]{0,15}$/.test(project)) || Capacitor.getPlatform() !== 'android' || !current?.uid) throw denied();
     return current;
   }
   const same = uid => { if (getUser()?.uid !== uid) throw denied('Sitzung beendet.'); };
@@ -55,13 +61,13 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotPr
       await clear(uid);
       throw denied('Anmeldung nicht mehr gültig.',401);
     }
-    const message = JSON.stringify({action,input,nonce:crypto.randomUUID(),...(pilot?{issuedAt:Date.now()}:{})});
+    const message = JSON.stringify({action,input,nonce:crypto.randomUUID(),...(signedDevice?{issuedAt:Date.now()}:{})});
     same(uid);
     let proof;
-    if(pilot){
+    if(signedDevice){
       const device=await pilotDevice.publicIdentity();
       same(uid);
-      const payload=JSON.stringify(['zerostock.track.pilot.v1',pilotProjectId,uid,token,message]);
+      const payload=JSON.stringify(['zerostock.track.pilot.v1',deviceProject,uid,token,message]);
       const result=await pilotDevice.sign({payload});
       proof=JSON.stringify([device.deviceId,result.signature]);
     } else {
@@ -70,7 +76,7 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotPr
     }
     same(uid);
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(),pilot?75000:20000);
+    const timeout = setTimeout(() => controller.abort(),signedDevice?75000:20000);
     try {
       response = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},
         body:JSON.stringify({message,integrityToken:proof}), signal:controller.signal,
@@ -128,7 +134,7 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotPr
   }
   async function approve(name, options) {
     const uid=user().uid;
-    const grant = pilot&&(options?.allowOffline||navigator.onLine!==false)&&
+    const grant = signedDevice&&(options?.allowOffline||navigator.onLine!==false)&&
       flight?.uid!==uid&&!blocked.has(uid)&&recent?.uid===uid&&
       performance.now()<recent.until&&Date.now()<recent.grant.expiresAt ? recent.grant : await authorize(options);
     same(uid);

@@ -88,3 +88,23 @@ test('a return approval sequence reuses one fresh device check, but a server den
   await client.approve('read');
   assert.equal(calls,4);
 });
+
+test('warehouse rehearsal without a pilot ID signs for the isolated endpoint and rejects other configurations',async t=>{
+  const {rehearsalProjectId,rehearsalTrackEndpoint}=await import('./warehouse-rehearsal.mjs');
+  const originalFetch=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=originalFetch;delete globalThis.gatewayTest;});
+  globalThis.gatewayTest={cache:new Map(),elapsed:100};
+  const getUser=()=>({uid:'stage-user',getIdToken:async()=> 'stage-token'});
+  const config={warehouseStaging:true,warehouseStageProjectId:rehearsalProjectId,endpoint:rehearsalTrackEndpoint};
+  let request;
+  globalThis.fetch=async (url,init)=>{request={url,body:JSON.parse(init.body)};return Response.json({records:[]});};
+  for(const bad of [{endpoint:'https://example.invalid/track'},{warehouseStageProjectId:'zerostock-v6-pilot-sk26'},
+    {pilotProjectId:'zerostock-v6-pilot-sk26'},{cloudProjectNumber:'123'}]){
+    await assert.rejects(createGatewayClient({getUser,config:{...config,...bad}}).request('list'),{status:403});
+  }
+  assert.equal(request,undefined);
+  await createGatewayClient({getUser,config}).request('list');
+  assert.equal(request.url,rehearsalTrackEndpoint);
+  assert.deepEqual(JSON.parse(globalThis.gatewayTest.payload),['zerostock.track.pilot.v1',rehearsalProjectId,
+    'stage-user','stage-token',request.body.message]);
+});

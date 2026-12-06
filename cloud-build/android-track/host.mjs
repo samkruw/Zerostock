@@ -3,7 +3,8 @@ import {androidWarehouseMovementClient,androidTrackWarehouseBookingClient} from 
 import {createPilotApprovalClient} from './pilot-approval-client.mjs';
 import {attachZeroStockDeviceAccess} from '../device-access/approval-ui.mjs';
 import {formatOperationDate,jobDate} from './job-date.mjs';
-import {canBookReturn, canBookDelivery, returnMovementId, returnTarget} from './return-stock.mjs';
+import {createTrackOperations} from './track-operations.mjs';
+import {isWarehouseRehearsal} from './warehouse-rehearsal.mjs';
 import { mountTrack } from './ui.mjs';
 import { createTrackStore } from './store.mjs';
 import { createMedia } from './media.mjs';
@@ -43,14 +44,15 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
   const config = __ZEROSTOCK_TRACK_CONFIG__;
   const getUser = () => shell.state().firebase?.auth?.currentUser;
   let stageTrackBooking;
-  if(config.warehouseStaging===true&&Capacitor.getPlatform()==='android'&&/^demo-zerostock-[a-z0-9-]+$/.test(config.pilotProjectId||'')){
+  const rehearsal=isWarehouseRehearsal(config)&&Capacitor.getPlatform()==='android';
+  if(rehearsal){
     const device=registerPlugin('TrackPilotDevice');
-    const options={getUser,projectId:config.pilotProjectId,
+    const options={getUser,projectId:config.warehouseStageProjectId,
       getDevice:()=>device.publicIdentity(),sign:async payload=>(await device.sign({payload})).signature};
     window.zeroStockWarehouseStaging=androidWarehouseMovementClient(options);
     stageTrackBooking=androidTrackWarehouseBookingClient(options);
   }
-  const gateway = createGatewayClient({getUser,endpoint:config.endpoint,cloudProjectNumber:config.cloudProjectNumber,pilotProjectId:config.pilotProjectId});
+  const gateway = createGatewayClient({getUser,config});
   const approvalClient=createPilotApprovalClient({getUser,endpoint:config.endpoint,pilotProjectId:config.pilotProjectId});
   let session, statusRevision=0;
   const planRef=document.getElementById('planRef');
@@ -150,75 +152,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
         user:s.user, supportsFreeOrder:()=>s.grant?.features?.freeOrder===true, can:s.can, approve:s.approve, store:s.store, media:s.media, migration,
         getCartons:()=>s.can('read') ? shell.state().cartons : [],
         getMovements:()=>s.can('read') ? shell.state().movements : [],
-        ...(config.pilotProjectId && shell.bookReturn ? {bookReturn:async(job,index)=>{
-          await s.approve('write');await s.approve('photos');
-          if(!navigator.onLine || !shell.state().connected)throw Error('Zum Einbuchen bitte online gehen.');
-          const synced=await s.store.sync();
-          if(synced.blocked)throw Error('Retoure noch nicht synchronisiert. Bitte Konflikte prüfen.');
-          let current=await s.store.getJob(job.jobId);
-          if(!s.can('write')||!s.can('photos')||!canBookReturn(current,index)||
-             current.revision!==job.revision)throw Error('Retoure erneut öffnen und Etikett prüfen.');
-          const c=current.containers[index], target=returnTarget(shell.state().cartons,c.type,c.cartonId);
-          if(!target)throw Error('Kein eindeutiger Containerartikel im ZeroStock-Bestand.');
-          if(!c.cartonId){
-            const locked=structuredClone(current);
-            locked.containers[index].cartonId=target.id;
-            const saved=await s.store.saveJob(current.kt,locked,{expectedRevision:current.revision});
-            const confirmed=await s.store.sync();
-            current=await s.store.getJob(job.jobId);
-            if(confirmed.blocked||current.revision!==saved.revision||current.containers[index]?.cartonId!==target.id)
-              throw Error('Lagerzuordnung noch nicht bestätigt. Retoure erneut öffnen.');
-          }
-          if(!s.can('write')||!s.can('photos'))throw Error('Berechtigung fehlt.');
-          const id=returnMovementId(current,index);
-          if(config.warehouseStaging===true){
-            if(!stageTrackBooking)throw Error('Getrennter Buchungsdienst nicht verfügbar.');
-            return stageTrackBooking({id,jobId:current.jobId,index,revision:current.revision,mode:'return'},s.uid);
-          }
-          return shell.bookReturn({id,cartonId:target.id,kt:current.kt,number:c.number},s.uid);
-        }} : {}),
-        ...(config.pilotProjectId && shell.bookDelivery ? {bookDelivery:async(job,index)=>{
-          await s.approve('write');
-          if(!navigator.onLine || !shell.state().connected)throw Error('Zum Ausbuchen bitte online gehen.');
-          const synced=await s.store.sync();
-          if(synced.blocked)throw Error('Lieferung noch nicht synchronisiert. Bitte Konflikte prüfen.');
-          let current=await s.store.getJob(job.jobId);
-          if(!s.can('write')||!canBookDelivery(current,index)||current.revision!==job.revision)
-            throw Error('Lieferung erneut öffnen und Etikett prüfen.');
-          const c=current.containers[index], target=returnTarget(shell.state().cartons,c.type,c.cartonId);
-          if(!target)throw Error('Kein eindeutiger Containerartikel im ZeroStock-Bestand.');
-          if(!c.cartonId){
-            const locked=structuredClone(current);
-            locked.containers[index].cartonId=target.id;
-            const saved=await s.store.saveJob(current.kt,locked,{expectedRevision:current.revision});
-            const confirmed=await s.store.sync();
-            current=await s.store.getJob(job.jobId);
-            if(confirmed.blocked||current?.revision!==saved.revision||current.containers[index]?.cartonId!==target.id)
-              throw Error('Lagerzuordnung noch nicht bestätigt. Lieferung erneut öffnen.');
-          }
-          if(!s.can('write'))throw Error('Berechtigung fehlt.');
-          const id=returnMovementId(current,index);
-          if(config.warehouseStaging===true){
-            if(!stageTrackBooking)throw Error('Getrennter Buchungsdienst nicht verfügbar.');
-            return stageTrackBooking({id,jobId:current.jobId,index,revision:current.revision,mode:'delivery'},s.uid);
-          }
-          return shell.bookDelivery({id,cartonId:target.id,kt:current.kt,number:c.number},s.uid);
-        }} : {}),
-        ...(config.pilotProjectId?{canCorrectDate:()=>s.grant?.features?.dateCorrection===true,
-          correctDate:async(job,date)=>{
-            if(!navigator.onLine || !shell.state().connected)throw Error('Für die Datumskorrektur bitte online gehen.');
-            await s.approve('write');
-            if(s.grant?.features?.dateCorrection!==true)throw Error('Datumskorrektur ist auf dem Pilotserver noch nicht verfügbar.');
-            const flushed=await s.store.sync();
-            if(flushed.blocked)throw Error('Vorgang zuerst vollständig synchronisieren.');
-            const current=await s.store.getJob(job.jobId);
-            if(!s.can('write')||!current||current.revision!==job.revision)throw Error('Vorgang erneut öffnen.');
-            const receipt=await gateway.request('correctJobDate',{id:current.jobId,date,baseRevision:current.revision,eventId:crypto.randomUUID()});
-            await s.store.sync();
-            const updated=await s.store.getJob(current.jobId);
-            if(!updated||updated.revision<receipt.revision||updated.operationDate!==date)throw Error('Bitte synchronisieren und Datum erneut prüfen.');
-            return updated;
-          }} : {}),
+        ...createTrackOperations({config,shell,session:s,gateway,stageTrackBooking,isOnline:()=>navigator.onLine}),
         scanSerial:()=>scanLabel(shell,s.view.signal), sync:()=>s.store.sync()
       });
     } catch {
@@ -273,7 +207,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
         catch (error) { acceptGrant(s,null); display(s); throw error; }
         if (!s.can(permission)) throw new Error('Berechtigung fehlt.');
       };
-      s.store = createTrackStore({uid:s.uid,can:s.can,isCurrent:s.isCurrent,gateway,localDetails:Boolean(config.pilotProjectId)});
+      s.store = createTrackStore({uid:s.uid,can:s.can,isCurrent:s.isCurrent,gateway,localDetails:rehearsal||Boolean(config.pilotProjectId)});
       s.media = createMedia({uid:s.uid,isCurrent:s.isCurrent,approve:s.approve});
       if(approvalClient){
         s.approvalCleanup=attachZeroStockDeviceAccess({client:approvalClient,

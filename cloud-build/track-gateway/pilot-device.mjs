@@ -1,5 +1,6 @@
 import {createHash,createPublicKey,verify} from 'node:crypto';
 import {fail,validId} from './policy.mjs';
+import {rehearsalProjectId} from '../android-track/warehouse-rehearsal.mjs';
 import {serverConfiguration} from './configuration.mjs';
 
 export const pilotDomain='zerostock.track.pilot.v1';
@@ -46,6 +47,15 @@ export function parsePilotEnrollment(value){
 
 export function createPilotDeviceVerifier(projectId){
   if(!pilotProjectPattern.test(projectId))throw Error('Pilot project required.');
+  return signedDeviceVerifier(projectId);
+}
+// Emulator-only entry point. Keep the live worker's project guards intact.
+export function createRehearsalDeviceVerifier(projectId,env=process.env){
+  if(projectId!==rehearsalProjectId||['FIREBASE_AUTH_EMULATOR_HOST','FIREBASE_DATABASE_EMULATOR_HOST'].some(
+      key=>!/^(127\.0\.0\.1|localhost):[1-9][0-9]{0,4}$/.test(env[key]||'')))throw Error('Local warehouse rehearsal required.');
+  return signedDeviceVerifier(projectId);
+}
+function signedDeviceVerifier(projectId){
   return ({uid,idToken,message,integrityToken,envelope,time})=>{
     let deviceId,signature;
     try{
