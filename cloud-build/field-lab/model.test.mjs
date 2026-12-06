@@ -19,3 +19,22 @@ test('offline field lab reuses atomic stock logic and saves only local synthetic
   await reopened.book({...ret,revision:1},0,'return');assert.equal(reopened.cartons()[0].stock,1);
   assert.deepEqual(reopened.movements().map(m=>m.serialNumbers[0]),['0400','0401']);
 });
+
+test('a photographed return of the seeded 0400 cannot add it twice and can be retried after stock-out',async()=>{
+  const backing=new Map(),lab=createFieldLab({getItem:k=>backing.get(k),setItem:(k,v)=>backing.set(k,v)});
+  const createdAt=Date.now()-10,operationDate='2026-12-06',kt='TEST-RET-0400',deliveryKT='TEST-LIEF-0400';
+  const job=(jobId,mode,kt)=>({jobId,kt,mode,operationDate,reference:'Test',createdAt,
+    containers:[{number:'0400',type:'400',cartonId:'lab400',completedAt:mode==='return'?createdAt+2:null}]});
+  const delivery=job(deliveryId,'delivery',deliveryKT),ret=job(returnId,'return',kt);
+  for(const entry of [delivery,ret]){
+    await lab.gateway.sync({eventId:crypto.randomUUID(),kind:'order',id:entry.kt,kt:entry.kt,at:Date.now(),body:{kt:entry.kt},baseRevision:0});
+    await lab.gateway.sync({eventId:crypto.randomUUID(),kind:'job',id:entry.jobId,kt:entry.kt,at:Date.now(),body:entry,baseRevision:0});
+  }
+  await assert.rejects(lab.book({...ret,revision:1},0,'return'),/0400 ist bereits im Testlager/);
+  assert.equal(lab.cartons()[0].stock,1);
+  assert.equal(lab.movements().length,0);
+  await lab.book({...delivery,revision:1},0,'delivery');
+  await lab.book({...ret,revision:1},0,'return');
+  assert.equal(lab.cartons()[0].stock,1);
+  assert.deepEqual(lab.movements().map(m=>m.type),['out','in']);
+});

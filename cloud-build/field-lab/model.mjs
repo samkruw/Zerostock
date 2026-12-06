@@ -36,6 +36,11 @@ export function createFieldLab(storage){
         const state={...root,warehouse:{}},command={jobId:job.jobId,index,revision:job.revision,mode};
         const scope=prepareTrackMovement(state,command,uid,staff);
         const result=applyTrackMovement(state,{command,actorUid:uid,user:staff,time:Date.now(),scope});
+        if(result.status==='serials'&&mode==='return'){
+          const slot=job.containers[index],number=slot.number?.trim();
+          const unit=Object.values(root.cartons[slot.cartonId]?.containerUnits||{}).find(entry=>entry.number===number);
+          if(unit?.status==='in')throw Error(number+' ist bereits im Testlager. Keine zweite Einbuchung. Falls dieser Container zuerst ausgeliefert wurde, buche die Lieferung aus und öffne diese Retoure erneut.');
+        }
         if(!['booked','duplicate'].includes(result.status))throw Error(statusText[result.status]||'Testbuchung nicht möglich.');
         return {pending:false};
       });
