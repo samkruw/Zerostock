@@ -1,9 +1,11 @@
+import {fieldProjectId,fieldWarehouseEndpoint} from './warehouse-field.mjs';
 // Shared staging protocol adapter. No Firebase writer or fallback exists here.
 export const warehouseStagingEndpoint='https://warehouse-staging.zerostock.invalid/warehouse-staging';
 const encode=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const error=code=>Object.assign(Error(code),{code});
 const fails={stale:'WAREHOUSE_JOB_STALE','not-ready':'WAREHOUSE_JOB_NOT_READY',missing:'CARTON_NOT_FOUND',conflict:'ID_COLLISION_OR_MOVEMENT_MISMATCH',serials:'INVALID_CONTAINER_SERIAL',insufficient:'INSUFFICIENT_STOCK_SERVER'};
 export function createAndroidWarehouseTransport({getUser,projectId,getDevice,sign,request=fetch}){
+  const endpoint=projectId===fieldProjectId?fieldWarehouseEndpoint:warehouseStagingEndpoint;
   return async (uid,operation,expectedMovement)=>{
     const actor=()=>{const user=getUser();if(!uid||user?.uid!==uid)throw error('AUTH_ACTOR_MISMATCH');return user;};
     const idToken=await actor().getIdToken();actor();
@@ -12,7 +14,7 @@ export function createAndroidWarehouseTransport({getUser,projectId,getDevice,sig
     const body=JSON.stringify(operation);
     async function send(message,signature){
       actor();
-      const r=await request(warehouseStagingEndpoint,{method:'POST',credentials:'omit',cache:'no-store',
+      const r=await request(endpoint,{method:'POST',credentials:'omit',cache:'no-store',
         redirect:'error',signal:AbortSignal.timeout(8000),
         headers:{Authorization:'Bearer '+idToken,'Content-Type':'application/json'},
         body:JSON.stringify({message:JSON.stringify(message),signature})});

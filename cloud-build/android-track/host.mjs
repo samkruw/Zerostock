@@ -4,6 +4,7 @@ import {createPilotApprovalClient} from './pilot-approval-client.mjs';
 import {attachZeroStockDeviceAccess} from '../device-access/approval-ui.mjs';
 import {formatOperationDate,jobDate} from './job-date.mjs';
 import {createTrackOperations} from './track-operations.mjs';
+import {isWarehouseField} from './warehouse-field.mjs';
 import {isWarehouseRehearsal} from './warehouse-rehearsal.mjs';
 import { mountTrack } from './ui.mjs';
 import { createTrackStore } from './store.mjs';
@@ -44,16 +45,17 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
   const config = __ZEROSTOCK_TRACK_CONFIG__;
   const getUser = () => shell.state().firebase?.auth?.currentUser;
   let stageTrackBooking;
-  const rehearsal=isWarehouseRehearsal(config)&&Capacitor.getPlatform()==='android';
-  if(rehearsal){
+  const rehearsal=isWarehouseRehearsal(config),field=isWarehouseField(config);
+  const protectedWarehouse=(rehearsal||field)&&Capacitor.getPlatform()==='android';
+  if(protectedWarehouse){
     const device=registerPlugin('TrackPilotDevice');
-    const options={getUser,projectId:config.warehouseStageProjectId,
+    const options={getUser,projectId:field?config.warehouseFieldProjectId:config.warehouseStageProjectId,
       getDevice:()=>device.publicIdentity(),sign:async payload=>(await device.sign({payload})).signature};
     window.zeroStockWarehouseStaging=androidWarehouseMovementClient(options);
     stageTrackBooking=androidTrackWarehouseBookingClient(options);
   }
   const gateway = createGatewayClient({getUser,config});
-  const approvalClient=createPilotApprovalClient({getUser,endpoint:config.endpoint,pilotProjectId:config.pilotProjectId});
+  const approvalClient=createPilotApprovalClient({getUser,endpoint:config.endpoint,pilotProjectId:field?config.warehouseFieldProjectId:config.pilotProjectId});
   let session, statusRevision=0;
   const planRef=document.getElementById('planRef');
   const planStatus=document.createElement('div');
@@ -116,7 +118,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
       button.type = 'button'; button.className = 'btn'; button.textContent = 'Erneut prüfen';
       button.onclick = retry; panel.append(button);
     }
-    if(config.pilotProjectId && config.endpoint && session && !session.pending){
+    if((config.pilotProjectId||field) && config.endpoint && session && !session.pending){
       const button=document.createElement('button');
       button.type='button';button.className='btn';button.textContent='Gerätecode anzeigen';
       button.onclick=async()=>{
@@ -207,7 +209,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
         catch (error) { acceptGrant(s,null); display(s); throw error; }
         if (!s.can(permission)) throw new Error('Berechtigung fehlt.');
       };
-      s.store = createTrackStore({uid:s.uid,can:s.can,isCurrent:s.isCurrent,gateway,localDetails:rehearsal||Boolean(config.pilotProjectId)});
+      s.store = createTrackStore({uid:s.uid,can:s.can,isCurrent:s.isCurrent,gateway,localDetails:protectedWarehouse||Boolean(config.pilotProjectId)});
       s.media = createMedia({uid:s.uid,isCurrent:s.isCurrent,approve:s.approve});
       if(approvalClient){
         s.approvalCleanup=attachZeroStockDeviceAccess({client:approvalClient,

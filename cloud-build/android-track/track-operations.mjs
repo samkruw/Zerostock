@@ -1,9 +1,10 @@
 import {canBookReturn,canBookDelivery,returnMovementId,returnTarget} from './return-stock.mjs';
+import {isWarehouseField} from './warehouse-field.mjs';
 import {isWarehouseRehearsal} from './warehouse-rehearsal.mjs';
 
 export function createTrackOperations({config,shell,session:s,gateway,stageTrackBooking,isOnline}){
-  const staged=isWarehouseRehearsal(config);
-  const legacy=Boolean(config.pilotProjectId)&&config.warehouseStaging!==true;
+  const staged=isWarehouseRehearsal(config)||isWarehouseField(config);
+  const legacy=Boolean(config.pilotProjectId)&&config.warehouseStaging!==true&&!config.warehouseFieldProjectId;
   if(!legacy&&!(staged&&typeof stageTrackBooking==='function'))return {};
   const result={};
   for(const mode of ['return','delivery']){

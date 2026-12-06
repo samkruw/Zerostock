@@ -1,5 +1,6 @@
 // This module is bundled exclusively into the installed Android asset set.
 import { registerPlugin, Capacitor } from '@capacitor/core';
+import {isWarehouseField} from './warehouse-field.mjs';
 import {isWarehouseRehearsal} from './warehouse-rehearsal.mjs';
 import {pilotWorkerEndpoint} from './pilot-endpoint.mjs';
 import { SecureStorage } from '@aparajita/capacitor-secure-storage';
@@ -19,7 +20,7 @@ async function hash(text) {
 
 export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotProjectId,config}) {
   if(config)({endpoint,cloudProjectNumber,pilotProjectId}=config);
-  const rehearsal=isWarehouseRehearsal(config);
+  const rehearsal=isWarehouseRehearsal(config),field=isWarehouseField(config);
   const project = String(cloudProjectNumber || '');
   let url;
   try {
@@ -28,9 +29,9 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotPr
   } catch { /* An unconfigured build cannot access protected data. */ }
   const pilot=typeof pilotProjectId==='string' && /^zerostock-v6-pilot-[a-z0-9]{3,11}$/.test(pilotProjectId);
   if (pilot && url && !pilotWorkerEndpoint(endpoint,pilotProjectId)) url=undefined;
-  if(config?.warehouseStaging===true&&!rehearsal)url=undefined;
-  const signedDevice=pilot||rehearsal;
-  const deviceProject=rehearsal?config.warehouseStageProjectId:pilotProjectId;
+  if(config?.warehouseStaging===true&&!rehearsal||config?.warehouseFieldProjectId&&!field)url=undefined;
+  const signedDevice=pilot||rehearsal||field;
+  const deviceProject=rehearsal?config.warehouseStageProjectId:field?config.warehouseFieldProjectId:pilotProjectId;
   const clockPlugin=signedDevice?pilotDevice:integrity;
   const blocked = new Set();
   // One short, in-memory window for local UI actions. Server requests still authorize individually.
@@ -154,7 +155,7 @@ export function createGatewayClient({getUser,endpoint,cloudProjectNumber,pilotPr
     return result;
   }
   async function pairingCode(){
-    if(!pilot)throw denied();
+    if(!(pilot||field))throw denied();
     const {uid}=user();
     const device=await pilotDevice.publicIdentity();
     same(uid);
