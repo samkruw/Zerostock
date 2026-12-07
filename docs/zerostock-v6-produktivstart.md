@@ -60,3 +60,7 @@ Die veröffentlichten APKs 5.3.3 und 5.3.4 wurden anhand ihrer jeweiligen Prüfs
 Der [isolierte Emulatorlauf](https://github.com/samkruw/Zerostock/actions/runs/47899122076) bestätigt Update ohne Deinstallation, Start und den Erhalt einer lokalen Testdatei. Beide Test-APKs hatten eine separate App-ID und wurden mit einem temporären Testschlüssel signiert. Der Lauf hat weder Arbeitsdaten noch echte Fotos oder Online-Buchungen geprüft.
 
 Den existierenden Online-Pilot nicht als Produktivserver umdeuten: Sein Gateway akzeptiert nur das Pilotprojekt. Die V6-Vorschau der geschützten Lagerbuchung ist weiterhin lokal gebunden. Eine Online-Probe muss Testdaten und Zugriffe vom Arbeitsbestand trennen. Kein Freigabe-Tag, keine produktive Regeländerung und kein Umhängen der bestehenden App allein zur Überprüfung der Signatur.
+
+## Getrennter Online-Testablauf im lokalen Emulator
+
+Die Testdaten liegen in einem festen, isolierten Teilbaum des Firebase-Demoprojekts. Die beiden simulierten Android-Clients und der Browser kommunizieren über einen lokalen HTTP-Server mit den geschützten Endpunkten. Der End-to-End-Test enthält Erstfreigabe, Ein- und Ausbuchung von Seriennummer 0401, Wiederholung ohne Doppelbuchung, Datumskorrektur, Sperren und abgewiesenen direkten Datenbankzugriff. Artikel 400 im nachgebildeten Nachbarbestand bleibt unverändert. Der Test ist weder ein öffentlicher Endpunkt noch eine Bereitstellung im laufenden Cloudflare/Firebase-Pilot; er benötigt keine neuen Cloud-Ressourcen.
