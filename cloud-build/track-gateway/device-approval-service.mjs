@@ -1,4 +1,5 @@
 import {createHash,randomInt,randomUUID,verify} from 'node:crypto';
+import {rehearsalProjectId} from '../android-track/warehouse-rehearsal.mjs';
 import {pilotPublicKey} from './pilot-device.mjs';
 import {fail,validId} from './policy.mjs';
 
@@ -62,9 +63,9 @@ export function createDeviceApprovalService({projectId,verifyIdToken,repository,
       if(adminAction&&(profile.role!=='admin'||approvalStatus!=='approved'))fail(403,'Freigegebenes Admin-Gerät erforderlich.');
       let identity=device||pending;
       if(adminAction&&platform==='browser')fail(403,'Pilotverwaltung nur auf dem Admin-Handy.');
-      if(!identity && e.action==='status' && platform==='browser' && typeof e.input.publicKey==='string'){
+      if(!identity && e.action==='status' && (platform==='browser'||(projectId===rehearsalProjectId&&platform==='android')) && typeof e.input.publicKey==='string'){
         const candidate={publicKey:e.input.publicKey};
-        if(!signatureIsValid(publicKey(candidate,e.deviceId),'browser',payload,signature))fail(403,'Gerätenachweis ungültig.');
+        if(!signatureIsValid(publicKey(candidate,e.deviceId),platform,payload,signature))fail(403,'Gerätenachweis ungültig.');
         return {status:'not-requested'};
       }
       if(e.action==='request'&&!identity){

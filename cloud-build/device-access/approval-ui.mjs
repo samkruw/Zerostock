@@ -95,7 +95,7 @@ export function mountDeviceRequest(root,{client,label,platform:devicePlatform,is
 
 // App adapter: mount on the existing ZeroStock "Mehr" page after a configured
 // approval transport is available. Never expose a dead menu in existing builds.
-export function attachZeroStockDeviceAccess({doc=document,client,getProfile,device,confirmRevoke,onApproved}){
+export function attachZeroStockDeviceAccess({doc=document,client,getProfile,device,confirmRevoke,onApproved,checkOnMount=false}){
   const menu=doc.querySelector('#moreView .moreMenu');
   if(!client||!menu)return ()=>{};
   const owner=getProfile()?.uid;
@@ -118,7 +118,7 @@ export function attachZeroStockDeviceAccess({doc=document,client,getProfile,devi
     if(getProfile().role==='admin'&&device.approved){
       section=mountAdminDevices(body,{client,confirmRevoke:row=>current()&&confirmRevoke(row)});
     }else{
-      section=mountDeviceRequest(body,{client,label:device.label,platform:device.platform,isCurrent:current,onApproved});
+      section=mountDeviceRequest(body,{client,label:device.label,platform:device.platform,isCurrent:current,onApproved,checkOnMount});
     }
   });
   return ()=>{close();access.remove();};

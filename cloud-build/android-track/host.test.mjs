@@ -30,7 +30,7 @@ function setup(){
   const bridge={mounts:0,cleanups:0,disposals:0,grant:{uid:'a',permissions:{read:true,write:true,photos:true,export:true,import:true},expiresAt:Date.now()+60000}};
   const window={addEventListener(){}};
   const sandbox={bridge,window,document:{getElementById:id=>nodes[id],querySelectorAll:()=>[],createElement:element,addEventListener(){}},
-    structuredClone,Date,AbortController,navigator:{onLine:false},setTimeout:()=>1,clearTimeout(){}};
+    structuredClone,Date,URL,AbortController,navigator:{onLine:false},setTimeout:()=>1,clearTimeout(){}};
   vm.runInNewContext(result.outputFiles[0].text,sandbox);
   const refresh=window.startZeroStockTrack({state:()=>state,epoch:()=>bridge.epoch||1,currentView:()=> 'containerTrack',show(){},toast(){}});
   refresh();

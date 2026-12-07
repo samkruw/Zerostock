@@ -1,7 +1,8 @@
 import {Capacitor,registerPlugin} from '@capacitor/core';
-import {androidWarehouseMovementClient,androidTrackWarehouseBookingClient} from './warehouse-sync.mjs';
-import {createPilotApprovalClient} from './pilot-approval-client.mjs';
+import {androidWarehouseMovementClient,androidTrackWarehouseBookingClient,androidWarehouseArticleClient,androidWarehouseSnapshotClient,androidWarehouseInstructionClient} from './warehouse-sync.mjs';
+import {createAndroidApprovalClient} from './pilot-approval-client.mjs';
 import {attachZeroStockDeviceAccess} from '../device-access/approval-ui.mjs';
+import {createWarehouseDisplay} from './warehouse-display.mjs';
 import {formatOperationDate,jobDate} from './job-date.mjs';
 import {createTrackOperations} from './track-operations.mjs';
 import {isWarehouseRehearsal} from './warehouse-rehearsal.mjs';
@@ -44,16 +45,26 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
   const config = __ZEROSTOCK_TRACK_CONFIG__;
   const getUser = () => shell.state().firebase?.auth?.currentUser;
   let stageTrackBooking;
-  const rehearsal=isWarehouseRehearsal(config)&&Capacitor.getPlatform()==='android';
+  const platform=Capacitor.getPlatform();
+  const rehearsal=isWarehouseRehearsal(config)&&platform==='android';
+  const device=(rehearsal||config.pilotProjectId)&&platform==='android'?registerPlugin('TrackPilotDevice'):null;
   if(rehearsal){
-    const device=registerPlugin('TrackPilotDevice');
     const options={getUser,projectId:config.warehouseStageProjectId,
       getDevice:()=>device.publicIdentity(),sign:async payload=>(await device.sign({payload})).signature};
     window.zeroStockWarehouseStaging=androidWarehouseMovementClient(options);
     stageTrackBooking=androidTrackWarehouseBookingClient(options);
+    window.zeroStockWarehouseArticle=androidWarehouseArticleClient(options);
+    window.zeroStockWarehouseInstruction=androidWarehouseInstructionClient(options);
+    const read=androidWarehouseSnapshotClient(options);
+    window.zeroStockWarehouseDisplay=createWarehouseDisplay({read,
+      getSession:()=>({uid:getUser()?.uid,epoch:shell.epoch(),online:!document.hidden&&navigator.onLine&&shell.state().connected===true&&['admin','employee'].includes(shell.state().user?.role)}),
+      publish:shell.showWarehouse,clear:shell.hideWarehouse});
+    window.addEventListener('offline',()=>window.zeroStockWarehouseDisplay.stop());
+    window.addEventListener('online',()=>window.zeroStockWarehouseDisplay.start());
+    document.addEventListener('visibilitychange',()=>document.hidden?window.zeroStockWarehouseDisplay.stop():window.zeroStockWarehouseDisplay.start());
   }
   const gateway = createGatewayClient({getUser,config});
-  const approvalClient=createPilotApprovalClient({getUser,endpoint:config.endpoint,pilotProjectId:config.pilotProjectId});
+  const approvalClient=createAndroidApprovalClient({getUser,config,platform,device});
   let session, statusRevision=0;
   const planRef=document.getElementById('planRef');
   const planStatus=document.createElement('div');
@@ -172,7 +183,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
     s.pending = true;
     display(s);
     try {
-      const grant = await gateway.authorize({allowOffline:true});
+      const grant = await gateway.authorize({allowOffline:!rehearsal});
       if (!s.isCurrent()) return;
       acceptGrant(s,grant);
       s.message = 'Für dieses Konto fehlt die Freigabe für Container Track.';
@@ -203,7 +214,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
       s.can = permission => Boolean(s.isCurrent() && s.grant?.uid === s.uid && Date.now() < s.grant.expiresAt && s.grant.permissions?.[permission] === true);
       s.approve = async permission => {
         if (!s.isCurrent()) throw new Error('Sitzung beendet.');
-        try { const grant=await gateway.approve(permission,{allowOffline:true});acceptGrant(s,grant);display(s); }
+        try { const grant=await gateway.approve(permission,{allowOffline:!rehearsal});acceptGrant(s,grant);display(s); }
         catch (error) { acceptGrant(s,null); display(s); throw error; }
         if (!s.can(permission)) throw new Error('Berechtigung fehlt.');
       };
@@ -214,7 +225,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
           getProfile:()=>s.isCurrent()?{uid:s.uid,role:shell.state().user?.role,active:shell.state().user?.active!==false}:null,
           device:{get approved(){return s.can('read');},label:'Android',platform:'android'},
           confirmRevoke:row=>window.confirm('Gerät «'+row.label+'» von '+row.user+' sperren?'),
-          onApproved:()=>authorize(s)});
+          checkOnMount:rehearsal,onApproved:()=>{authorize(s);if(rehearsal)shell.refreshWarehouse?.();}});
       }
       if (user.role === 'admin') s.adminCleanup = attachGrantEditor({gateway,getUser,getProfile:()=>shell.state().user,getUsers:()=>shell.state().users});
       authorize(s);

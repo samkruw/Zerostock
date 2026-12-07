@@ -1,6 +1,6 @@
 import {trackCommand,prepareTrackMovement,applyTrackMovement} from './track-warehouse-movement.mjs';
 import {createHash} from 'node:crypto';
-import {articleKind,applyStockMovement,createMovementMetadata,parseSerialNumbers,sameMovementIdentity,validateMovement} from '../overrides/src/articles.mjs';
+import {articleKind,configurationMaterials,applyStockMovement,createMovementMetadata,parseSerialNumbers,sameMovementIdentity,validateArticle,validateMovement} from '../overrides/src/articles.mjs';
 import {createBrowserStockService} from './browser-stock-service.mjs';
 import {fail} from './policy.mjs';
 
@@ -17,6 +17,37 @@ function parse(body,platform){
   if(!value||typeof value!=='object'||Array.isArray(value))fail(400,'Ungültige Lagerbuchung.');
   const {type,articleId,operationId,qty,serialNumbers,reason,note,partner,reference,serialOrigins,expectedArticle,clientTs,externalRef,articleKind:expectedKind}=value;
   const native=platform==='android';
+  if(native&&type==='snapshot'&&Object.keys(value).length===1)return {type};
+  if(native&&type==='instruction'){
+    const {id,mode,name,description,version,active,kind,materials,containerId,expectedRevision}=value;
+    const fields=['type','id','mode','name','description','version','active','kind','materials','containerId','expectedRevision'];
+    if(Object.keys(value).some(k=>!fields.includes(k))||!cartonKey(id)||!['create','edit'].includes(mode)||
+       !strictText(name,200)||!name.trim()||name!==name.trim()||!noteText(description,1000)||
+       !strictText(version,80)||!version.trim()||typeof active!=='boolean'||!['packing','container'].includes(kind)||
+       (kind==='container'?!cartonKey(containerId):containerId!==undefined)||
+       (mode==='create'?(expectedRevision!==undefined||id!==name.replace(/[.#$/\[\]]/g,'_')):!Number.isSafeInteger(expectedRevision)||expectedRevision<0)||
+       !Array.isArray(materials)||!materials.length||materials.length>100||
+       materials.some(m=>!m||typeof m!=='object'||Object.keys(m).length!==2||!cartonKey(m.cartonId)||!Number.isSafeInteger(m.qty)||m.qty<1)||
+       new Set(materials.map(m=>m.cartonId)).size!==materials.length)fail(400,'Ungültige Konfiguration.');
+    return {type,mode,expectedRevision,data:{id,name,description,version,active,kind,materials,
+      ...(kind==='container'?{containerId}:{})}};
+  }
+  if(native&&type==='article'){
+    const fields=['type','articleId','mode','article','name','location','kind','warn','min','externalRef','expectedRevision'];
+    if(Object.keys(value).some(k=>!fields.includes(k))||!cartonKey(articleId)||!['create','edit'].includes(value.mode)||!['carton','plate','container'].includes(value.kind)||
+       !strictText(value.article,120)||!strictText(value.name,200)||!strictText(value.location,120)||
+       !strictText(value.externalRef,120)||!Number.isSafeInteger(value.warn)||!Number.isSafeInteger(value.min)||
+       (value.mode==='create'?value.expectedRevision!==undefined:!Number.isSafeInteger(value.expectedRevision)||value.expectedRevision<0))
+      fail(400,'Ungültige Artikeldaten.');
+    const {mode,expectedRevision}=value;
+    let data;
+    try{data=validateArticle({id:articleId,article:value.article,name:value.name,location:value.location,
+      kind:value.kind,stock:0,warn:value.warn,min:value.min,externalRef:value.externalRef});}
+    catch{fail(400,'Ungültige Artikeldaten.');}
+    if(mode==='create'&&data.article.replace(/[.#$/\[\]]/g,'_')!==articleId)fail(400,'Artikelkennung stimmt nicht.');
+    delete data.stock;
+    return {type,mode,expectedRevision,data};
+  }
   if(native&&type==='track')return trackCommand(value);
   if(!native&&type==='list'&&Object.keys(value).length===1)return {type};
   const fields=['type','articleId','operationId','qty','serialNumbers','reason','note','partner','reference'];
@@ -48,7 +79,65 @@ function prepare(state,command,actorUid,user){
   try{return createMovementMetadata(a,{serialNumbers:command.serialNumbers}).serialOrigins;}
   catch{return null;}
 }
+const pick=(record,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(record,k)).map(k=>[k,record[k]]));
+function androidSnapshot(state){
+  const rows=(obj,max)=>Object.entries(obj||{}).filter(([id,row])=>cartonKey(id)&&row&&typeof row==='object'&&!Array.isArray(row)).slice(0,max);
+  const articles=rows(state.cartons,251).filter(([id,a])=>usable(id,a));
+  if(articles.length>250||Object.keys(state.cartons||{}).length>250||Object.keys(state.instructions||{}).length>250)
+    fail(503,'Lagerübersicht überschreitet die Vorschaugrenze.');
+  const cartons=articles.map(([id,a])=>{
+    const selected={...articleView(id,a),...pick(a,['location','min','warn','externalRef','active','catalogRevision','serialStock'])};
+    if(a.kind==='container'&&a.containerUnits){
+      selected.containerUnits=Object.fromEntries(rows(a.containerUnits,2001).map(([id,u])=>[id,pick(u,['number','status','updatedAt','moveId','partner','reference'])]));
+      if(Object.keys(a.containerUnits).length>2000)fail(503,'Artikel hat zu viele Container für die Vorschau.');
+    }
+    return selected;
+  });
+  const movements=rows(state.movements,Number.MAX_SAFE_INTEGER).sort(([a,first],[b,second])=>(second.ts||0)-(first.ts||0)||a.localeCompare(b))
+    .slice(0,200).map(([id,row])=>({...pick(row,['ts','userName','cartonId','article','articleKind','type','qty','stockAfter','reason','note',
+      'serialNumbers','externalRef','partner','reference']),id}));
+  const instructions=rows(state.instructions,250).map(([id,row])=>({id,...pick(row,['name','description','version','active','kind','containerId','instructionRevision']),
+    materials:Array.isArray(row.materials)?row.materials.slice(0,100).filter(m=>m&&typeof m==='object').map(m=>pick(m,['cartonId','qty'])):[]}));
+  const result={status:'snapshot',cartons,movements,instructions};
+  if(Buffer.byteLength(JSON.stringify(result))>524288)fail(503,'Lagerübersicht zu gross für die Vorschau.');
+  return result;
+}
 function apply(state,{command,body,actorUid,user,time,scope,platform}){
+  if(platform==='android'&&command.type==='snapshot')return androidSnapshot(state);
+  if(command.type==='instruction'){
+    if(user.role!=='admin')fail(403,'Nur Admins können Konfigurationen verwalten.');
+    const {mode,data,expectedRevision}=command;
+    const {id,kind,containerId,materials}=data,previous=own(state.instructions,id);
+    if(mode==='create'&&previous)return {status:'instruction-exists'};
+    if(mode==='edit'&&!previous)return {status:'instruction-missing'};
+    const revision=previous?.instructionRevision??0;
+    if(!Number.isSafeInteger(revision+1)||revision<0)fail(503,'Konfigurationsrevision ungültig.');
+    if(mode==='edit'&&(revision!==expectedRevision||(previous.kind||'packing')!==kind))return {status:'instruction-conflict'};
+    if(materials.some(m=>!usable(m.cartonId,own(state.cartons,m.cartonId))))return {status:'instruction-materials'};
+    if(kind==='container'){
+      if(!materials.some(m=>m.cartonId===containerId&&m.qty===1))return {status:'instruction-materials'};
+      try{data.materials=configurationMaterials(containerId,materials.filter(m=>m.cartonId!==containerId),
+        materials.map(m=>own(state.cartons,m.cartonId)));}
+      catch{return {status:'instruction-materials'};}
+    }
+    state.instructions??={};
+    if(!previous&&Object.keys(state.instructions).length>=250)fail(503,'Konfigurationsgrenze erreicht.');
+    state.instructions[id]={...(previous||{}),...data,instructionRevision:revision+1,updatedAt:time};
+    return {status:'instruction-saved',instructionId:id,instructionRevision:revision+1};
+  }
+  if(command.type==='article'){
+    if(user.role!=='admin')fail(403,'Nur Admins können Artikel verwalten.');
+    const {mode,data,expectedRevision}=command,id=data.id,previous=own(state.cartons,id);
+    if(mode==='create'&&previous)return {status:'article-exists'};
+    if(mode==='edit'&&!usable(id,previous))return {status:'missing'};
+    const revision=previous?.catalogRevision??0;
+    if(mode==='edit'&&(revision!==expectedRevision||data.article!==previous.article||data.kind!==articleKind(previous)))
+      return {status:'article-conflict'};
+    if(!Number.isSafeInteger(revision+1)||revision<0)fail(503,'Artikelrevision ungültig.');
+    state.cartons??={};
+    state.cartons[id]={...(previous||{stock:0,active:true}),...data,catalogRevision:revision+1,updatedAt:time};
+    return {status:'article-saved',articleId:id,catalogRevision:revision+1};
+  }
   if(command.type==='track')return applyTrackMovement(state,{command,actorUid,user,time,scope});
   if(command.type==='list'){
     const articles=Object.entries(state.cartons||{}).filter(([id,a])=>usable(id,a)).map(([id,a])=>articleView(id,a));

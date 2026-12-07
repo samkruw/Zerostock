@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
 import { injectAndroidHtml } from '../android-track/inject.mjs';
 import { pilotWorkerEndpoint } from '../android-track/pilot-endpoint.mjs';
+import { rehearsalProjectId, rehearsalTrackEndpoint } from '../android-track/warehouse-rehearsal.mjs';
 import { pilotHtml } from '../android-track/pilot.mjs';
 
 const sha = data => createHash('sha256').update(data).digest('hex');
@@ -27,7 +28,19 @@ assert(!(await fs.readFile(path.join(webDir,'sw.js'),'utf8')).includes('containe
 const pilotConfigPath=process.env.ZEROSTOCK_PILOT_FIREBASE_CONFIG;
 const pilot=Boolean(pilotConfigPath);
 const pilotConfig=pilot?JSON.parse(await fs.readFile(pilotConfigPath,'utf8')):null;
-const injected=injectAndroidHtml(pilot?pilotHtml(html,pilotConfig):html);
+const rehearsal=process.argv.includes('--warehouse-rehearsal');
+if(process.argv.length!==2+Number(rehearsal))throw Error('Unknown staging option.');
+if(rehearsal&&(pilot||process.env.ZEROSTOCK_PILOT_ENDPOINT||process.env.ZEROSTOCK_TRACK_ENDPOINT||process.env.ZEROSTOCK_TRACK_PROJECT_NUMBER))
+  throw Error('Warehouse rehearsal must not use a live project or endpoint.');
+const demoFirebase={apiKey:'local-demo-not-a-real-key',authDomain:'warehouse-staging.zerostock.invalid',
+  databaseURL:'https://warehouse-staging.zerostock.invalid',projectId:rehearsalProjectId,appId:'1:0:web:0000',messagingSenderId:'0'};
+const firebaseAnchor=/const FIREBASE_BASE_CONFIG\s*=\s*\{[\s\S]*?\};/g;
+if(rehearsal&&[...html.matchAll(firebaseAnchor)].length!==1)throw Error('Unexpected Firebase configuration in shell.');
+const shell=rehearsal?html.replace(firebaseAnchor,()=> 'const FIREBASE_BASE_CONFIG='+JSON.stringify(demoFirebase)+';')
+  .replaceAll('zerostock-c5f5f-default-rtdb.europe-west1.firebasedatabase.app','warehouse-staging.zerostock.invalid')
+  .replaceAll('zerostock-c5f5f',rehearsalProjectId).replace('<script src="./native-updates.js"></script>','')
+  :pilot?pilotHtml(html,pilotConfig):html;
+const injected=injectAndroidHtml(shell,{warehouseStaging:rehearsal});
 assert.notEqual(injected,html);
 assert(injected.includes('container-track.js'));
 
@@ -45,7 +58,8 @@ if(!pilot && (endpoint||cloudProjectNumber)){
   assert(url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash,'Use a public HTTPS gateway URL.');
   assert(/^[1-9][0-9]{0,15}$/.test(cloudProjectNumber),'Use the Google Cloud project number.');
 }
-const trackConfig={endpoint,cloudProjectNumber,...(pilot?{pilotProjectId:pilotConfig.projectId}:{})};
+const trackConfig=rehearsal?{endpoint:rehearsalTrackEndpoint,warehouseStageProjectId:rehearsalProjectId,warehouseStaging:true}
+  :{endpoint,cloudProjectNumber,...(pilot?{pilotProjectId:pilotConfig.projectId}:{})};
 const bundle = await build({entryPoints:['android-track/host.mjs'],bundle:true,format:'iife',
   define:{__ZEROSTOCK_TRACK_CONFIG__:JSON.stringify(trackConfig)},
   platform:'browser',target:'es2022',legalComments:'inline',write:false});
@@ -63,5 +77,5 @@ await fs.writeFile(path.join(androidDir,'container-track.js'),bundle.outputFiles
 stageOcr(androidDir);
 const android = {...pwa,'index.html':sha(injected),'container-track.js':sha(bundle.outputFiles[0].contents)};
 for(const file of ocrAssets)android[file]=sha(await fs.readFile(path.join(androidDir,file)));
-await fs.writeFile('track-asset-hashes.json',JSON.stringify({pwa,android,...(pilot?{variant:'pilot'}:{})},null,2)+'\n');
+await fs.writeFile('track-asset-hashes.json',JSON.stringify({pwa,android,...(rehearsal?{variant:'warehouse-rehearsal'}:pilot?{variant:'pilot'}:{})},null,2)+'\n');
 console.log('Android module staged; validated separate PWA allowlist.');

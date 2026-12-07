@@ -2,7 +2,7 @@
 export const warehouseStagingEndpoint='https://warehouse-staging.zerostock.invalid/warehouse-staging';
 const encode=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const error=code=>Object.assign(Error(code),{code});
-const fails={stale:'WAREHOUSE_JOB_STALE','not-ready':'WAREHOUSE_JOB_NOT_READY',missing:'CARTON_NOT_FOUND',conflict:'ID_COLLISION_OR_MOVEMENT_MISMATCH',serials:'INVALID_CONTAINER_SERIAL',insufficient:'INSUFFICIENT_STOCK_SERVER'};
+const fails={'instruction-exists':'WAREHOUSE_INSTRUCTION_EXISTS','instruction-missing':'WAREHOUSE_INSTRUCTION_MISSING','instruction-conflict':'WAREHOUSE_INSTRUCTION_CONFLICT','instruction-materials':'WAREHOUSE_INSTRUCTION_MATERIALS','article-exists':'WAREHOUSE_ARTICLE_EXISTS','article-conflict':'WAREHOUSE_ARTICLE_CONFLICT',stale:'WAREHOUSE_JOB_STALE','not-ready':'WAREHOUSE_JOB_NOT_READY',missing:'CARTON_NOT_FOUND',conflict:'ID_COLLISION_OR_MOVEMENT_MISMATCH',serials:'INVALID_CONTAINER_SERIAL',insufficient:'INSUFFICIENT_STOCK_SERVER'};
 export function createAndroidWarehouseTransport({getUser,projectId,getDevice,sign,request=fetch}){
   return async (uid,operation,expectedMovement)=>{
     const actor=()=>{const user=getUser();if(!uid||user?.uid!==uid)throw error('AUTH_ACTOR_MISMATCH');return user;};
@@ -32,6 +32,22 @@ export function createAndroidWarehouseTransport({getUser,projectId,getDevice,sig
     const signature=await sign(JSON.stringify(['zerostock.device-approval.v1',projectId,uid,idToken,proof]));
     const result=await send({action:'commit',browserId,body,challengeId:c.challengeId},signature);
     if(fails[result.status])throw error(fails[result.status]);
+    if(operation.type==='snapshot'){
+      if(result.status!=='snapshot'||!Array.isArray(result.cartons)||result.cartons.length>250||
+         !Array.isArray(result.movements)||result.movements.length>200||
+         !Array.isArray(result.instructions)||result.instructions.length>250)throw error('WAREHOUSE_SYNC_RETRY');
+      return {cartons:result.cartons,movements:result.movements,instructions:result.instructions};
+    }
+    if(operation.type==='instruction'){
+      if(result.status!=='instruction-saved'||result.instructionId!==operation.id||
+         !Number.isSafeInteger(result.instructionRevision)||result.instructionRevision<1)throw error('WAREHOUSE_SYNC_RETRY');
+      return result;
+    }
+    if(operation.type==='article'){
+      if(result.status!=='article-saved'||result.articleId!==operation.articleId||
+         !Number.isSafeInteger(result.catalogRevision)||result.catalogRevision<1)throw error('WAREHOUSE_SYNC_RETRY');
+      return result;
+    }
     if(!['booked','duplicate'].includes(result.status)||result.movementId!==expectedMovement||
        !Number.isSafeInteger(result.stock)||result.stock<0)throw error('WAREHOUSE_SYNC_RETRY');
     return {serverId:result.movementId,stockAfter:result.stock};
@@ -64,6 +80,44 @@ export function androidTrackWarehouseBookingClient(options){
         INSUFFICIENT_STOCK_SERVER:'Container ist nicht im Lager.',WAREHOUSE_ACCESS_PENDING:'Gerätefreigabe oder Berechtigung fehlt.'};
       if(messages[e.code])throw Object.assign(Error(messages[e.code]),{code:e.code});
       throw Error('Buchung konnte nicht bestätigt werden. Vorgang erneut öffnen und dieselbe Buchung prüfen.');
+    }
+  };
+}
+
+export function androidWarehouseArticleClient(options){
+  const perform=createAndroidWarehouseTransport(options);
+  return async (input,{editing=false,revision=0,uid}={})=>{
+    const {id:articleId,article,name,location,kind,warn,min,externalRef}=input;
+    try{return await perform(uid,{type:'article',articleId,article,name,location,kind,warn,min,externalRef,
+      mode:editing?'edit':'create',...(editing?{expectedRevision:revision}:{})});}
+    catch(e){
+      const messages={WAREHOUSE_ARTICLE_EXISTS:'Artikel existiert bereits.',WAREHOUSE_ARTICLE_CONFLICT:'Artikel wurde geändert. Bitte neu öffnen.',
+        CARTON_NOT_FOUND:'Artikel nicht gefunden.',WAREHOUSE_ACCESS_PENDING:'Nur freigegebene Admin-Geräte können Artikel speichern.',
+        INVALID_WAREHOUSE_MOVEMENT:'Bitte Artikeldaten prüfen.'};
+      throw Object.assign(Error(messages[e.code]||'Artikel konnte nicht bestätigt werden. Bitte Bestand neu öffnen.'),{code:e.code});
+    }
+  };
+}
+
+
+export function androidWarehouseSnapshotClient(options){
+  const perform=createAndroidWarehouseTransport(options);
+  return uid=>perform(uid,{type:'snapshot'});
+}
+
+
+export function androidWarehouseInstructionClient(options){
+  const perform=createAndroidWarehouseTransport(options);
+  return async(input,{editing=false,revision=0,uid}={})=>{
+    const {id,name,description,version,active,kind,materials,containerId}=input;
+    try{return await perform(uid,{type:'instruction',id,name,description,version,active,kind,materials,containerId,
+      mode:editing?'edit':'create',...(editing?{expectedRevision:revision}:{})});}
+    catch(e){
+      const messages={WAREHOUSE_INSTRUCTION_EXISTS:'Konfiguration existiert bereits.',WAREHOUSE_INSTRUCTION_MISSING:'Konfiguration nicht gefunden.',
+        WAREHOUSE_INSTRUCTION_CONFLICT:'Konfiguration wurde geändert. Bitte neu öffnen.',WAREHOUSE_INSTRUCTION_MATERIALS:'Artikel und Mengen prüfen.',
+        WAREHOUSE_ACCESS_PENDING:'Nur freigegebene Admin-Geräte können Konfigurationen speichern.',
+        INVALID_WAREHOUSE_MOVEMENT:'Bitte Konfigurationsdaten prüfen.'};
+      throw Object.assign(Error(messages[e.code]||'Konfiguration konnte nicht bestätigt werden. Bitte neu öffnen.'),{code:e.code});
     }
   };
 }
