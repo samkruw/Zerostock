@@ -21,6 +21,48 @@ export function injectAndroidHtml(html,{warehouseStaging=false}={}) {
   result = insertOnce(result, 'el=>el.inert=locked);', 'el=>el.inert=locked);window.zeroStockTrackRefresh?.();');
   result = insertOnce(result, "sessionEpoch++;profileRevision++;", "sessionEpoch++;window.zeroStockTrackRefresh?.();profileRevision++;");
   if(warehouseStaging){
+    result=insertOnce(result,'<select id="bookType"><option value="in">', '<select id="bookType"><option value="opening" id="openingBookOption" hidden>Erstaufnahme / Opening stock</option><option value="in">');
+    result=insertOnce(result,"  if(unit)$('bookType').value=unit.status==='in'?'out':'in';",
+      "  $('openingBookOption').hidden=!(isAdmin()&&S.warehouseVisible&&S.connected&&window.zeroStockWarehouseOpening&&!unit);\n  if(unit)$('bookType').value=unit.status==='in'?'out':'in';");
+    result=insertOnce(result,"type:$('bookType').value,qty:quantity,serialNumbers:numbers,ts:0",
+      "type:$('bookType').value==='opening'?'in':$('bookType').value,qty:quantity,serialNumbers:numbers,ts:0");
+    result=insertOnce(result,"+(type==='in'?quantity:-quantity)","+(type==='in'||type==='opening'?quantity:-quantity)");
+    result=insertOnce(result,"&&(type==='in'||quantity<=Number(bookCarton.stock));","&&(['in','opening'].includes(type)||quantity<=Number(bookCarton.stock));");
+    result=insertOnce(result,"{in:'Eingang buchen',out:'Abgang buchen',shrink:'Schwund buchen'}:{in:'Receive stock',out:'Dispatch stock',shrink:'Post loss'};",
+      "{opening:'Erstaufnahme buchen',in:'Eingang buchen',out:'Abgang buchen',shrink:'Schwund buchen'}:{opening:'Book opening stock',in:'Receive stock',out:'Dispatch stock',shrink:'Post loss'};");
+    result=insertOnce(result,"  if(type!=='in'&&q>Number(bookCarton.stock))","  if(!['in','opening'].includes(type)&&q>Number(bookCarton.stock))");
+    result=insertOnce(result,"    ArticleModel.createMovementMetadata(bookCarton,options);\n    if(S.native&&S.offlineReady){",`    if(type==='opening'){
+      if(!isAdmin()||!S.connected||!S.warehouseVisible||!window.zeroStockWarehouseOpening)
+        throw Error(lang==='de'?'Erstaufnahme nur mit freigegebenem Admin-Gerät online.':'Opening stock requires an approved online administrator device.');
+      const uid=S.user.uid;
+      const input={articleId:bookCarton.id,qty:q,note,...(numbers?{serialNumbers:numbers}:{})};
+      const key=JSON.stringify(input),retained=S.openingIntent;
+      if(retained&&(retained.uid!==uid||retained.key!==key))
+        throw Error(lang==='de'?'Zuerst die letzte Erstaufnahme mit denselben Angaben bestätigen.':'Confirm the previous opening entry with the same details first.');
+      const intent=retained||{uid,key,input:{...input,operationId:crypto.randomUUID()}};
+      S.openingIntent=intent;
+      try{await window.zeroStockWarehouseOpening(intent.input,uid);}
+      catch(error){
+        const de={WAREHOUSE_OPENING_CONFLICT:'Für diesen Artikel ist keine weitere Erstaufnahme möglich.',
+          WAREHOUSE_OPENING_LIMIT:'Maximale Anzahl für diese Vorschau erreicht.',INVALID_CONTAINER_SERIAL:'Seriennummern fehlen oder sind bereits erfasst.',
+          CARTON_NOT_FOUND:'Artikel nicht gefunden.',INVALID_WAREHOUSE_MOVEMENT:'Menge und Seriennummern prüfen.',
+          WAREHOUSE_ACCESS_PENDING:'Gerätefreigabe oder Admin-Rechte fehlen.'};
+        const en={WAREHOUSE_OPENING_CONFLICT:'Opening stock is closed for this article.',
+          WAREHOUSE_OPENING_LIMIT:'This preview has reached its stock limit.',INVALID_CONTAINER_SERIAL:'Serials are missing or already registered.',
+          CARTON_NOT_FOUND:'Article not found.',INVALID_WAREHOUSE_MOVEMENT:'Check quantity and serial numbers.',
+          WAREHOUSE_ACCESS_PENDING:'Device approval or administrator access is missing.'};
+        if(error?.code!=='WAREHOUSE_ACCESS_PENDING'&&de[error?.code]&&S.openingIntent===intent)S.openingIntent=null;
+        if(de[error?.code])throw Error((lang==='de'?de:en)[error.code]);
+        throw Error(lang==='de'?'Erstaufnahme nicht bestätigt. Mit denselben Angaben erneut prüfen.':'Opening stock not confirmed. Retry with the same details.');
+      }
+      if(S.openingIntent===intent)S.openingIntent=null;
+      if(S.user?.uid!==uid)return;
+      window.zeroStockWarehouseDisplay?.refresh();
+      closeAll();toast('✓ ZeroStock',lang==='de'?'Erstaufnahme gebucht.':'Opening stock booked.');return;
+    }
+    if(S.openingIntent)throw Error(lang==='de'?'Bitte zuerst die offene Erstaufnahme bestätigen.':'Confirm the pending opening entry first.');
+    ArticleModel.createMovementMetadata(bookCarton,options);
+    if(S.native&&S.offlineReady){`);
     result=insertOnce(result,'let subscriptionRevision=0;',`function hideProtectedWarehouse(reason){
   if(S.cartons.length||S.movements.length||S.instructions.length){
     clearPrivateState();
@@ -71,7 +113,7 @@ let subscriptionRevision=0;`);
   await retryWebBookings();
   if(readWebBookings(uid).length)`);
     result=insertOnce(result,"  S.instructions=[];S.customerSummary={};S.lastSummary='';",
-      "  S.instructions=[];S.customerSummary={};S.lastSummary='';S.protectedIntent=null;");
+      "  S.instructions=[];S.customerSummary={};S.lastSummary='';S.protectedIntent=null;S.openingIntent=null;");
     result=insertOnce(result,'let editingCartonStock=0, unitsId=null;',
       'let editingInstructionRevision=0;\nlet editingCartonStock=0, unitsId=null;');
     result=insertOnce(result,'  editingInstruction=id;const i=id?S.instructions.find(x=>x.id===id):null;',

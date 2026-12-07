@@ -48,6 +48,15 @@ function parse(body,platform){
     delete data.stock;
     return {type,mode,expectedRevision,data};
   }
+  if(native&&type==='opening'){
+    if(Object.keys(value).some(key=>!['type','articleId','operationId','qty','serialNumbers','note'].includes(key))||
+       !cartonKey(articleId)||typeof operationId!=='string'||!uuid.test(operationId)||
+       !Number.isSafeInteger(qty)||qty<1||qty>1000||!(note===undefined||noteText(note,500))||
+       (serialNumbers!==undefined&&(!Array.isArray(serialNumbers)||serialNumbers.length!==qty||qty>40||
+        serialNumbers.some(number=>!strictText(number,120)||!number||number!==number.trim())||
+        new Set(serialNumbers).size!==qty)))fail(400,'Ungültige Erstaufnahme.');
+    return {type,articleId,operationId,qty,serialNumbers,note};
+  }
   if(native&&type==='track')return trackCommand(value);
   if(!native&&type==='list'&&Object.keys(value).length===1)return {type};
   const fields=['type','articleId','operationId','qty','serialNumbers','reason','note','partner','reference'];
@@ -73,7 +82,7 @@ function usable(id,a){
 }
 function prepare(state,command,actorUid,user){
   if(command.type==='track')return prepareTrackMovement(state,command,actorUid,user);
-  if(command.type==='list'||!Array.isArray(command.serialNumbers))return null;
+  if(command.type==='list'||command.type==='opening'||!Array.isArray(command.serialNumbers))return null;
   const a=own(state.cartons,command.articleId);
   if(!usable(command.articleId,a)||articleKind(a)!=='container')return null;
   try{return createMovementMetadata(a,{serialNumbers:command.serialNumbers}).serialOrigins;}
@@ -95,7 +104,7 @@ function androidSnapshot(state){
   });
   const movements=rows(state.movements,Number.MAX_SAFE_INTEGER).sort(([a,first],[b,second])=>(second.ts||0)-(first.ts||0)||a.localeCompare(b))
     .slice(0,200).map(([id,row])=>({...pick(row,['ts','userName','cartonId','article','articleKind','type','qty','stockAfter','reason','note',
-      'serialNumbers','externalRef','partner','reference']),id}));
+      'serialNumbers','externalRef','partner','reference','movementSource']),id}));
   const instructions=rows(state.instructions,250).map(([id,row])=>({id,...pick(row,['name','description','version','active','kind','containerId','instructionRevision']),
     materials:Array.isArray(row.materials)?row.materials.slice(0,100).filter(m=>m&&typeof m==='object').map(m=>pick(m,['cartonId','qty'])):[]}));
   const result={status:'snapshot',cartons,movements,instructions};
@@ -138,6 +147,7 @@ function apply(state,{command,body,actorUid,user,time,scope,platform}){
     state.cartons[id]={...(previous||{stock:0,active:true}),...data,catalogRevision:revision+1,updatedAt:time};
     return {status:'article-saved',articleId:id,catalogRevision:revision+1};
   }
+  if(command.type==='opening')return openingStock(state,{command,body,actorUid,user,time});
   if(command.type==='track')return applyTrackMovement(state,{command,actorUid,user,time,scope});
   if(command.type==='list'){
     const articles=Object.entries(state.cartons||{}).filter(([id,a])=>usable(id,a)).map(([id,a])=>articleView(id,a));
@@ -186,6 +196,43 @@ function apply(state,{command,body,actorUid,user,time,scope,platform}){
   state.movements[movementId]={...move,stockAfter:updated.stock,syncedAt:time,browserDigest:digest};
   return {status:'booked',movementId,stock:updated.stock};
 }
+function openingStock(state,{command,body,actorUid,user,time}){
+  if(user.role!=='admin')fail(403,'Nur freigegebene Admin-Geräte können die Erstaufnahme buchen.');
+  const {articleId,operationId,qty,serialNumbers,note}=command;
+  const movementId='opening-'+operationId,digest=createHash('sha256').update(body).digest('base64url');
+  const existing=own(state.movements,movementId);
+  if(existing)return existing.movementSource==='opening'&&existing.userId===actorUid&&existing.browserDigest===digest
+    ?{status:'duplicate',movementId,stock:existing.stockAfter}:{status:'conflict'};
+  const article=own(state.cartons,articleId);
+  if(!usable(articleId,article))return {status:'missing'};
+  const serialised=articleKind(article)==='container';
+  if(serialised!==(serialNumbers!==undefined))return {status:'serials'};
+  const prior=Object.values(state.movements||{}).filter(m=>m?.cartonId===articleId);
+  const opened=article.openingStockCount??0;
+  if(!Number.isSafeInteger(opened)||opened<0||article.stock!==opened||
+     prior.some(m=>m.movementSource!=='opening'||m.type!=='in'||!Number.isSafeInteger(m.qty)||m.qty<1)||
+     prior.reduce((sum,m)=>sum+m.qty,0)!==opened||(!serialised&&prior.length)||
+     (serialised&&(Object.keys(article.containerUnits||{}).length!==opened||
+        Object.values(article.containerUnits||{}).some(u=>u?.status!=='in'))))return {status:'opening-conflict'};
+  let move,updated;
+  try{
+    const metadata=createMovementMetadata(article,{serialNumbers});
+    if(metadata.serialOrigins?.some(value=>value!=='new'))return {status:'serials'};
+    move=validateMovement({id:movementId,cartonId:articleId,article:article.article,userId:actorUid,
+      userName:strictText(user.name,120)?user.name:'',type:'in',movementSource:'opening',qty,
+      reason:'Erstaufnahme',note:note||'',ts:time,...metadata});
+    updated=applyStockMovement(article,move);
+  }catch(error){
+    if(error?.code==='INVALID_CONTAINER_SERIAL')return {status:'serials'};
+    fail(400,'Ungültige Erstaufnahme.');
+  }
+  if(serialised&&updated.stock>2000)return {status:'opening-limit'};
+  state.cartons[articleId]={...updated,openingStockCount:updated.stock,updatedAt:time};
+  state.movements??={};
+  state.movements[movementId]={...move,stockAfter:updated.stock,syncedAt:time,browserDigest:digest};
+  return {status:'booked',movementId,stock:updated.stock};
+}
+
 export function createStagedWarehouseService(options){
   return createBrowserStockService({...options,operation:parse,stateFor:state=>state.warehouse??={},prepare,apply});
 }

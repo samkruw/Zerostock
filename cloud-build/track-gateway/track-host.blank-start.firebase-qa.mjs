@@ -15,7 +15,7 @@ import {createDeviceApprovalService} from './device-approval-service.mjs';
 import {calculateConfiguration} from '../overrides/src/articles.mjs';
 import {createTrackOperations} from '../android-track/track-operations.mjs';
 import {createTrackStore} from '../android-track/store.mjs';
-import {androidTrackWarehouseBookingClient,androidWarehouseArticleClient,androidWarehouseSnapshotClient,androidWarehouseInstructionClient,warehouseStagingEndpoint} from '../android-track/warehouse-sync.mjs';
+import {androidTrackWarehouseBookingClient,androidWarehouseArticleClient,androidWarehouseSnapshotClient,androidWarehouseInstructionClient,androidWarehouseOpeningClient,androidWarehouseMovementClient,warehouseStagingEndpoint} from '../android-track/warehouse-sync.mjs';
 import {createRehearsalDeviceVerifier,createPilotDeviceVerifier} from './pilot-device.mjs';
 import {createTrackService} from './service.mjs';
 import {createStagedWarehouseService} from './browser-warehouse-service.mjs';
@@ -164,6 +164,7 @@ test('isolated warehouse over loopback HTTP: protected approval and stock moveme
       return localFetch('/warehouse-staging',{...options,headers:{...options.headers,Origin:origin}});
     }};
     const stageTrackBooking=androidTrackWarehouseBookingClient(options),saveArticle=androidWarehouseArticleClient(options),snapshot=androidWarehouseSnapshotClient(options),saveInstruction=androidWarehouseInstructionClient(options);
+    const opening=androidWarehouseOpeningClient(options),move=androidWarehouseMovementClient(options);
     const gateway={request,sync:input=>request('sync',input),list:()=>request('list',{freeOrder:true})};
     const s={uid,grant:null,can:name=>s.grant?.permissions[name]===true,
       approve:async name=>{s.grant=await request('authorize');assert(s.can(name));}};
@@ -182,7 +183,7 @@ test('isolated warehouse over loopback HTTP: protected approval and stock moveme
         return localFetch('/device-approvals',{...options,headers:{...options.headers,Origin:origin}});
       }});
     assert.equal(createAndroidApprovalClient({getUser,config:{...config,pilotProjectId:'zerostock-v6-pilot-demo'},platform:'android',device:k}),null);
-    return {s,ops,request,saveArticle,saveInstruction,approval,snapshot:()=>snapshot(uid)};
+    return {s,ops,request,saveArticle,saveInstruction,approval,opening,move,snapshot:()=>snapshot(uid)};
   }
   const a=device(first),b=device(second);
   await assert.rejects(a.s.approve('write'),{status:403});
@@ -201,6 +202,39 @@ test('isolated warehouse over loopback HTTP: protected approval and stock moveme
   assert.equal(attempts.filter(attempt=>attempt.status==='fulfilled').length,1);
   assert.equal(attempts.find(attempt=>attempt.status==='rejected').reason.status,409);
   assert.deepEqual(await a.approval.status(),{status:'approved'});
+  const openingArticle={id:'0400',article:'0400',name:'Erstaufnahme Demo',location:'TEST',kind:'container',warn:0,min:0,externalRef:''};
+  await a.saveArticle(openingArticle,{uid});
+  const firstCount={articleId:'0400',operationId:randomUUID(),qty:2,serialNumbers:['0003','0401']};
+  await assert.rejects(b.opening(firstCount,uid),{code:'WAREHOUSE_ACCESS_PENDING'});
+  await db.ref('users/'+uid+'/role').set('employee');
+  await assert.rejects(a.opening(firstCount,uid),{code:'WAREHOUSE_ACCESS_PENDING'});
+  await db.ref('users/'+uid+'/role').set('admin');
+  await assert.rejects(a.opening({...firstCount,serialNumbers:['0003','0003']},uid),{code:'INVALID_WAREHOUSE_MOVEMENT'});
+  const counted=await a.opening(firstCount,uid);
+  assert.equal(counted.stockAfter,2);
+  assert.deepEqual(await a.opening(firstCount,uid),counted);
+  await assert.rejects(a.opening({...firstCount,operationId:randomUUID()},uid),{code:'INVALID_CONTAINER_SERIAL'});
+  const extraCount={articleId:'0400',operationId:randomUUID(),qty:1,serialNumbers:['0402']};
+  assert.equal((await a.opening(extraCount,uid)).stockAfter,3);
+  const openingJournal=(await a.snapshot()).movements.find(row=>row.id===counted.serverId);
+  assert.equal(openingJournal.movementSource,'opening');
+  assert.equal(openingJournal.reason,'Erstaufnahme');
+  assert.deepEqual(openingJournal.serialNumbers,['0003','0401']);
+  const regularMove={type:'out',cartonId:'0400',id:randomUUID(),qty:1,article:'0400',articleKind:'container',userId:uid,ts:Date.now(),
+    serialNumbers:['0003'],serialOrigins:['move:'+counted.serverId]};
+  assert.equal((await a.move(regularMove)).stockAfter,2);
+  await assert.rejects(a.opening({...extraCount,operationId:randomUUID(),serialNumbers:['0403']},uid),{code:'WAREHOUSE_OPENING_CONFLICT'});
+  assert.equal((await db.ref('cartons/0400/stock').get()).val(),2);
+  await a.saveArticle({...openingArticle,id:'OPEN-P',article:'OPEN-P',kind:'plate'},{uid});
+  const countedPlate={articleId:'OPEN-P',operationId:randomUUID(),qty:12};
+  assert.equal((await a.opening(countedPlate,uid)).stockAfter,12);
+  await assert.rejects(a.opening({...countedPlate,operationId:randomUUID()},uid),{code:'WAREHOUSE_OPENING_CONFLICT'});
+  await db.ref('cartons/0400').set(null);
+  await db.ref('cartons/OPEN-P').set(null);
+  await db.ref('movements/'+counted.serverId).set(null);
+  await db.ref('movements/opening-'+extraCount.operationId).set(null);
+  await db.ref('movements/'+regularMove.id).set(null);
+  await db.ref('movements/opening-'+countedPlate.operationId).set(null);
   const audit=(await db.ref('containerTrack/deviceApproval/deviceApprovalAudit').get()).val();
   assert.equal(Object.values(audit).filter(row=>row.action==='rehearsal-first-admin').length,1);
   await a.s.approve('write');

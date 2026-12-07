@@ -12,6 +12,7 @@ assert(html.includes('container-track.js'));
 assert.equal(manifest.variant,rehearsal?'warehouse-rehearsal':undefined);
 if(!rehearsal){
   assert(!html.includes('zeroStockWarehouseArticle'));
+  assert(!html.includes('openingBookOption'));
   assert(!html.includes('warehouse-staging.zerostock.invalid'));
   process.exit(0);
 }
@@ -104,3 +105,38 @@ await shell.saveInstruction();
 assert.equal(changes.length,3);
 assert.match(toasts.at(-1)[1],/nicht verfügbar/);
 console.log('Built Android screen saves both instruction types through the protected client and shows live planner shortages.');
+
+const bookStart=html.indexOf('async function confirmBook()'),bookEnd=html.indexOf('\nfunction cartonLive()',bookStart);
+assert(bookStart>=0&&bookEnd>bookStart);
+assert(html.includes('id="openingBookOption"')&&!web.includes('id="openingBookOption"'));
+const bookNodes={
+  bookType:{value:'opening'},bookSerials:{value:'0003\n0401'},bookQty:{value:'2'},
+  bookPartner:{value:''},bookReference:{value:''},bookNote:{value:'Stichtag'},
+  confirmBook:{disabled:false},
+};
+const openingCalls=[],openingToasts=[],otherWrites=[];
+let allow=true,confirmed=false;
+const bookShell={
+  S:{user:{uid:'admin'},connected:true,warehouseVisible:true},$:(id)=>bookNodes[id],isAdmin:()=>allow,
+  bookCarton:{id:'0400',kind:'container',stock:0},lang:'de',ArticleModel:model,crypto:globalThis.crypto,
+  window:{zeroStockWarehouseOpening:async(input,uid)=>{
+    openingCalls.push({input,uid});if(!confirmed)throw Error('offline response lost');
+  }},
+  firebaseBook:(...args)=>otherWrites.push(args),closeAll(){},toast:(...x)=>openingToasts.push(x),
+};
+vm.createContext(bookShell);vm.runInContext(html.slice(bookStart,bookEnd),bookShell);
+allow=false;
+await bookShell.confirmBook();
+assert.equal(openingCalls.length,0);
+allow=true;
+await bookShell.confirmBook();
+assert.equal(openingCalls.length,1);
+assert.match(openingToasts.at(-1)[1],/Mit denselben Angaben/);
+confirmed=true;
+await bookShell.confirmBook();
+assert.equal(openingCalls.length,2);
+assert.equal(openingCalls[0].input.operationId,openingCalls[1].input.operationId);
+assert.deepEqual([...openingCalls[1].input.serialNumbers],['0003','0401']);
+assert.equal(bookShell.S.openingIntent,null);
+assert.equal(otherWrites.length,0);
+console.log('Protected Android opening-stock form preserves serials and retries with the same booking ID.');

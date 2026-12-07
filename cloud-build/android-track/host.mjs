@@ -1,5 +1,5 @@
 import {Capacitor,registerPlugin} from '@capacitor/core';
-import {androidWarehouseMovementClient,androidTrackWarehouseBookingClient,androidWarehouseArticleClient,androidWarehouseSnapshotClient,androidWarehouseInstructionClient} from './warehouse-sync.mjs';
+import {androidWarehouseMovementClient,androidTrackWarehouseBookingClient,androidWarehouseArticleClient,androidWarehouseSnapshotClient,androidWarehouseInstructionClient,androidWarehouseOpeningClient} from './warehouse-sync.mjs';
 import {createAndroidApprovalClient} from './pilot-approval-client.mjs';
 import {attachZeroStockDeviceAccess} from '../device-access/approval-ui.mjs';
 import {createWarehouseDisplay} from './warehouse-display.mjs';
@@ -53,6 +53,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
       getDevice:()=>device.publicIdentity(),sign:async payload=>(await device.sign({payload})).signature};
     window.zeroStockWarehouseStaging=androidWarehouseMovementClient(options);
     stageTrackBooking=androidTrackWarehouseBookingClient(options);
+    window.zeroStockWarehouseOpening=androidWarehouseOpeningClient(options);
     window.zeroStockWarehouseArticle=androidWarehouseArticleClient(options);
     window.zeroStockWarehouseInstruction=androidWarehouseInstructionClient(options);
     const read=androidWarehouseSnapshotClient(options);

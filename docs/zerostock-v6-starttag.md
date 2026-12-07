@@ -30,3 +30,9 @@ Die physische Aufnahme kann vor der Umstellung vorbereitet werden. Entsteht dazw
 Neue Buchungen anhalten. Zeitpunkt, Vorgang, Artikel und Seriennummer festhalten. Nicht auf beiden Systemen parallel nachbuchen. Die bisherige Umgebung unverändert lassen; Rückfall und etwaige Nachbuchungen gezielt abgleichen. Ein niedrigerer APK-Versionscode ist kein Rückfallplan.
 
 Für die technische Kontrolle: [Freigabeliste](zerostock-v6-startfreigabe.json). Ein bestandener Offline-Test ersetzt weder die Handy-Probe noch die Freigabe des Produktivwechsels.
+
+## Stand der Erstaufnahme in der Vorschau
+
+Im geschützten Android-Bestand hat die Buchungsmaske eine eigene Auswahl **Erstaufnahme**. Nur freigegebene Admin-Geräte können sie online buchen. Container werden zur Vorschau in Gruppen von bis zu 40 Seriennummern erfasst; für Artikel ohne Seriennummer ist es eine Zählbuchung je Artikel. Die Seriennummern bleiben Text. Eine Wiederholung mit derselben Buchungs-ID erhöht den Bestand nicht erneut. Nach einer normalen Lagerbewegung ist die Erstaufnahme für diesen Artikel geschlossen. Im Journal ist sie als **Erstaufnahme** gekennzeichnet, ohne Liefer- oder Retourenauftrag.
+
+Die Funktion wurde lokal mit Testdaten geprüft. Die produktive Erstaufnahme und die Abnahme auf einem echten Arbeitsgerät bleiben offen.

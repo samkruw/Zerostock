@@ -2,7 +2,7 @@
 export const warehouseStagingEndpoint='https://warehouse-staging.zerostock.invalid/warehouse-staging';
 const encode=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const error=code=>Object.assign(Error(code),{code});
-const fails={'instruction-exists':'WAREHOUSE_INSTRUCTION_EXISTS','instruction-missing':'WAREHOUSE_INSTRUCTION_MISSING','instruction-conflict':'WAREHOUSE_INSTRUCTION_CONFLICT','instruction-materials':'WAREHOUSE_INSTRUCTION_MATERIALS','article-exists':'WAREHOUSE_ARTICLE_EXISTS','article-conflict':'WAREHOUSE_ARTICLE_CONFLICT',stale:'WAREHOUSE_JOB_STALE','not-ready':'WAREHOUSE_JOB_NOT_READY',missing:'CARTON_NOT_FOUND',conflict:'ID_COLLISION_OR_MOVEMENT_MISMATCH',serials:'INVALID_CONTAINER_SERIAL',insufficient:'INSUFFICIENT_STOCK_SERVER'};
+const fails={'opening-conflict':'WAREHOUSE_OPENING_CONFLICT','opening-limit':'WAREHOUSE_OPENING_LIMIT','instruction-exists':'WAREHOUSE_INSTRUCTION_EXISTS','instruction-missing':'WAREHOUSE_INSTRUCTION_MISSING','instruction-conflict':'WAREHOUSE_INSTRUCTION_CONFLICT','instruction-materials':'WAREHOUSE_INSTRUCTION_MATERIALS','article-exists':'WAREHOUSE_ARTICLE_EXISTS','article-conflict':'WAREHOUSE_ARTICLE_CONFLICT',stale:'WAREHOUSE_JOB_STALE','not-ready':'WAREHOUSE_JOB_NOT_READY',missing:'CARTON_NOT_FOUND',conflict:'ID_COLLISION_OR_MOVEMENT_MISMATCH',serials:'INVALID_CONTAINER_SERIAL',insufficient:'INSUFFICIENT_STOCK_SERVER'};
 export function createAndroidWarehouseTransport({getUser,projectId,getDevice,sign,request=fetch}){
   return async (uid,operation,expectedMovement)=>{
     const actor=()=>{const user=getUser();if(!uid||user?.uid!==uid)throw error('AUTH_ACTOR_MISMATCH');return user;};
@@ -120,4 +120,11 @@ export function androidWarehouseInstructionClient(options){
       throw Object.assign(Error(messages[e.code]||'Konfiguration konnte nicht bestätigt werden. Bitte neu öffnen.'),{code:e.code});
     }
   };
+}
+
+
+export function androidWarehouseOpeningClient(options){
+  const perform=createAndroidWarehouseTransport(options);
+  return async ({articleId,operationId,qty,serialNumbers,note},uid)=>
+    perform(uid,{type:'opening',articleId,operationId,qty,...(serialNumbers?{serialNumbers}:{}),...(note?{note}:{})},'opening-'+operationId);
 }
