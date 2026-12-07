@@ -1,12 +1,15 @@
 """Constrain the rehearsal APK to an isolated package, without network access."""
 import json
 import re
+import sys
 from pathlib import Path
 
 manifest = Path("android/app/src/main/AndroidManifest.xml")
-stage = json.loads(Path("track-asset-hashes.json").read_text())
 build = Path("android/app/build.gradle").read_text()
-assert stage["variant"] == "warehouse-rehearsal"
+if sys.argv[1:] != ["--upgrade-baseline"]:
+    assert not sys.argv[1:]
+    stage = json.loads(Path("track-asset-hashes.json").read_text())
+    assert stage["variant"] == "warehouse-rehearsal"
 assert len(re.findall(r'\bapplicationId\s+"ch\.zerogen\.zerostock\.rehearsal"', build)) == 1
 xml = manifest.read_text()
 assert 'android:allowBackup="false"' in xml

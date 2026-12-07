@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export ANDROID_SERIAL=emulator-5554
+package=ch.zerogen.zerostock.rehearsal
+app="$package/ch.zerogen.zerostock.MainActivity"
+baseline="$1"
+candidate="$2"
+adb="$(command -v adb)"
+emulator="$(command -v emulator)"
+log="$RUNNER_TEMP/zerostock-rehearsal-emulator.log"
+marker_name=update-rehearsal-marker.txt
+
+"$emulator" -avd zerostock-upgrade -port 5554 -accel on -no-window -no-audio \
+  -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader_indirect >"$log" 2>&1 &
+emu_pid=$!
+trap 'code=$?; if (( code != 0 )); then tail -80 "$log"; fi; kill "$emu_pid" 2>/dev/null || true' EXIT
+timeout 180 "$adb" wait-for-device
+for i in {1..120}; do
+  if [[ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+  kill -0 "$emu_pid"
+  sleep 2
+done
+[[ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+"$adb" root
+timeout 45 "$adb" wait-for-device
+[[ "$("$adb" shell id -u | tr -d '\r')" == 0 ]]
+"$adb" shell input keyevent 82
+
+assert_started() {
+  local launch
+  launch=$("$adb" shell am start -W -n "$app")
+  printf '%s\n' "$launch"
+  grep -q '^Status: ok' <<< "$launch"
+  sleep 3
+  "$adb" shell pidof "$package"
+}
+
+assert_version() {
+  local installed
+  installed=$("$adb" shell dumpsys package "$package")
+  grep -Eq "^[[:space:]]+versionCode=$1([[:space:]]|$)" <<< "$installed"
+}
+
+"$adb" install --no-streaming "$baseline"
+assert_version 63
+assert_started
+"$adb" shell am force-stop "$package"
+data="/data/user/0/$package"
+marker="$data/files/$marker_name"
+sample=$(openssl rand -hex 24)
+"$adb" shell "test -d '$data' && mkdir -p '$data/files' &&
+  uid=\$(stat -c %u '$data') && gid=\$(stat -c %g '$data') &&
+  chown \"\$uid:\$gid\" '$data/files' &&
+  printf %s '$sample' > '$marker' &&
+  chown \"\$uid:\$gid\" '$marker' && chmod 600 '$marker' &&
+  restorecon '$data/files' '$marker'"
+[[ "$("$adb" exec-out cat "$marker")" == "$sample" ]]
+before=$("$adb" shell stat -c %u "$data" | tr -d '\r')
+
+"$adb" install -r --no-streaming "$candidate"
+assert_version 64
+assert_started
+[[ "$("$adb" exec-out cat "$marker")" == "$sample" ]]
+[[ "$("$adb" shell stat -c %u "$data" | tr -d '\r')" == "$before" ]]
+if "$adb" install -r --no-streaming "$baseline" >"$RUNNER_TEMP/zerostock-downgrade.txt" 2>&1; then
+  echo 'Unexpected rollback to lower version' >&2
+  exit 1
+fi
+grep -F 'INSTALL_FAILED_VERSION_DOWNGRADE' "$RUNNER_TEMP/zerostock-downgrade.txt"
+assert_version 64
+[[ "$("$adb" exec-out cat "$marker")" == "$sample" ]]
+{
+  echo 'Offline Android update rehearsal passed (rebuilt V5.3.4 → V6).'
+  echo 'Same test signer, launch in both versions, synthetic app-private file retained, downgrade rejected.'
+  echo 'Does not verify production signing, existing inventory, user photos, or online booking.'
+} >>"$GITHUB_STEP_SUMMARY"

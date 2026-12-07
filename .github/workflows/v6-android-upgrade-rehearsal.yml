@@ -1,0 +1,123 @@
+name: ZeroStock offline Android upgrade rehearsal
+
+on:
+  push:
+    branches: [feat/v6-android-upgrade-gate]
+    paths:
+      - .github/workflows/v6-android-upgrade-rehearsal.yml
+      - .github/scripts/prepare-offline-upgrade-baseline.py
+      - .github/scripts/protected-preview-network-check.py
+      - .github/scripts/rehearse-android-upgrade.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v6-offline-android-upgrade
+  cancel-in-progress: true
+
+jobs:
+  update-on-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out the published V5.3.4 source by commit
+        uses: actions/checkout@v4
+        with:
+          ref: 44f5e389c973ffc5787baace4a0c386026083643
+          path: published-baseline
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Rebuild the published source with an offline rehearsal-only app ID
+        working-directory: published-baseline
+        run: |
+          src="$RUNNER_TEMP/zerostock-update-baseline"
+          node cloud-build/restore-source.mjs "$src" 5.3.4
+          cd "$src"
+          npm install --no-audit --no-fund
+          npm run web:build
+          node_modules/.bin/cap add android
+          npm run android:configure
+          python3 "$GITHUB_WORKSPACE/.github/scripts/prepare-offline-upgrade-baseline.py"
+          python3 "$GITHUB_WORKSPACE/.github/scripts/protected-preview-network-check.py" --upgrade-baseline
+          npm run assets:android
+          node_modules/.bin/cap sync android
+          ZEROSTOCK_VERSION_NAME=5.3.4 ZEROSTOCK_VERSION_CODE=63 node scripts/configure-release.mjs
+          cd android
+          bash "$GITHUB_WORKSPACE/published-baseline/cloud-build/build-android.sh"
+
+      - name: Build the offline V6 candidate
+        run: |
+          src="$RUNNER_TEMP/zerostock-update-candidate"
+          node cloud-build/restore-source.mjs "$src" 6.0.0-beta.21
+          cd "$src"
+          npm install --no-audit --no-fund
+          npm run web:build
+          node scripts/stage-android.mjs --warehouse-rehearsal
+          node android-track/warehouse-asset-check.mjs rehearsal
+          node_modules/.bin/cap add android
+          npm run android:configure
+          node android-track/pilot-native/configure.mjs --warehouse-rehearsal
+          node android-track/media-native/configure.mjs android
+          python3 "$GITHUB_WORKSPACE/.github/scripts/protected-preview-network-check.py"
+          node_modules/.bin/cap sync android
+          ZEROSTOCK_VERSION_NAME=6.0.0-beta.22 ZEROSTOCK_VERSION_CODE=64 node scripts/configure-release.mjs
+          cd android
+          bash "$GITHUB_WORKSPACE/cloud-build/build-android.sh"
+
+      - name: Sign both builds with one disposable key and verify offline isolation
+        run: |
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          key="$RUNNER_TEMP/zerostock-upgrade-key.p12"
+          umask 077
+          trap 'rm -f "$key"' EXIT
+          export REHEARSAL_PASS="$(openssl rand -hex 24)"
+          keytool -genkeypair -alias rehearsal -keyalg RSA -keysize 2048 -validity 1 \
+            -dname 'CN=ZeroStock disposable offline update check' -storetype PKCS12 \
+            -keystore "$key" -storepass:env REHEARSAL_PASS
+          for label in baseline candidate; do
+            apk="$RUNNER_TEMP/zerostock-$label.apk"
+            src="$RUNNER_TEMP/zerostock-update-$label"
+            "$tools/apksigner" sign --ks "$key" --ks-key-alias rehearsal --ks-pass env:REHEARSAL_PASS \
+              --out "$apk" "$src/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+            "$tools/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/$label.signature"
+            grep -Fxq 'Number of signers: 1' "$RUNNER_TEMP/$label.signature"
+            sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: ([[:xdigit:]]{64})$/\2/p' \
+              "$RUNNER_TEMP/$label.signature" | sort -u > "$RUNNER_TEMP/$label.cert"
+            test "$(wc -l < "$RUNNER_TEMP/$label.cert")" = 1
+            ver=63
+            if [[ "$label" == candidate ]]; then ver=64; fi
+            "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/$label.badging"
+            grep -Fq "package: name='ch.zerogen.zerostock.rehearsal' versionCode='$ver'" "$RUNNER_TEMP/$label.badging"
+            grep -Fq "launchable-activity: name='ch.zerogen.zerostock.MainActivity'" "$RUNNER_TEMP/$label.badging"
+            if grep -Eq 'android.permission.INTERNET|application-debuggable' "$RUNNER_TEMP/$label.badging"; then exit 1; fi
+          done
+          cmp "$RUNNER_TEMP/baseline.cert" "$RUNNER_TEMP/candidate.cert"
+
+      - name: Prepare an isolated emulator
+        run: |
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          emulator -accel-check
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager "$image"
+          printf 'no\n' | avdmanager create avd --name zerostock-upgrade --package "$image" --force
+
+      - name: Install, upgrade in place, and verify a private test file
+        run: |
+          bash .github/scripts/rehearse-android-upgrade.sh \
+            "$RUNNER_TEMP/zerostock-baseline.apk" "$RUNNER_TEMP/zerostock-candidate.apk"
+
+      - name: Discard local APKs without uploading
+        if: always()
+        run: rm -f "$RUNNER_TEMP/zerostock-baseline.apk" "$RUNNER_TEMP/zerostock-candidate.apk"
