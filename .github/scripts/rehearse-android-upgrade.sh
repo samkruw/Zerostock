@@ -11,7 +11,7 @@ log="$RUNNER_TEMP/zerostock-rehearsal-emulator.log"
 marker_name=update-rehearsal-marker.txt
 
 "$emulator" -avd zerostock-upgrade -port 5554 -accel on -no-window -no-audio \
-  -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader_indirect >"$log" 2>&1 &
+  -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader >"$log" 2>&1 &
 emu_pid=$!
 trap 'code=$?; if (( code != 0 )); then tail -80 "$log"; fi; kill "$emu_pid" 2>/dev/null || true' EXIT
 timeout 180 "$adb" wait-for-device
@@ -22,7 +22,11 @@ for i in {1..120}; do
 done
 [[ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
 "$adb" root
-timeout 45 "$adb" wait-for-device
+for i in {1..30}; do
+  if [[ "$(timeout 4 "$adb" shell id -u 2>/dev/null | tr -d '\r' || true)" == 0 ]]; then break; fi
+  kill -0 "$emu_pid"
+  sleep 1
+done
 [[ "$("$adb" shell id -u | tr -d '\r')" == 0 ]]
 "$adb" shell input keyevent 82
 
