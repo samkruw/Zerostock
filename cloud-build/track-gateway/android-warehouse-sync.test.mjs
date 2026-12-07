@@ -9,7 +9,7 @@ import {createRestTrackRepository} from './worker-firebase.mjs';
 import {createStagedWarehouseService} from './browser-warehouse-service.mjs';
 import {createApprovalHttpHandler} from './device-approval-http.mjs';
 import {deviceEnrollmentKey} from './device-approval-service.mjs';
-import {androidWarehouseMovementClient,warehouseStagingEndpoint} from '../android-track/warehouse-sync.mjs';
+import {androidWarehouseMovementClient,androidWarehouseOpeningClient,androidWarehouseSnapshotClient,warehouseStagingEndpoint} from '../android-track/warehouse-sync.mjs';
 import {injectAndroidHtml} from '../android-track/inject.mjs';
 
 const projectId='demo-zerostock-warehouse';
@@ -59,9 +59,12 @@ function fixture(t){
     if(loss&&JSON.parse(JSON.parse(init.body).message).action==='commit'){loss=false;throw Error('NETWORK_RESPONSE_LOST');}
     return res;
   };
-  const client=androidWarehouseMovementClient({projectId,getUser:()=>user,getDevice:async()=>({deviceId}),
-    sign:async s=>encode(sign('sha256',Buffer.from(s),pair.privateKey)),request});
-  return {client,db:local(t),root:()=>root,lose:()=>{loss=true;},net:v=>{connected=v;},
+  const config={projectId,getUser:()=>user,getDevice:async()=>({deviceId}),
+    sign:async s=>encode(sign('sha256',Buffer.from(s),pair.privateKey)),request};
+  const client=androidWarehouseMovementClient(config);
+  return {client,opening:androidWarehouseOpeningClient(config),snapshot:androidWarehouseSnapshotClient(config),
+    db:local(t),root:()=>root,lose:()=>{loss=true;},net:v=>{connected=v;},
+    makeAdmin:()=>{root.users[uid].role='admin';version++;},
     signOut:()=>{user=null;},revoke:()=>{root.containerTrack.pilotDevices[key].active=false;version++;},
     wrongPlatform:async movement=>create('browser')({idToken:uid+'-token',message:JSON.stringify({action:'prepare',browserId:deviceId,body:JSON.stringify(movement)})})};
 }
@@ -129,4 +132,56 @@ test('only the Android staging shell substitutes the queue writer and bypasses o
   assert.match(stage,/return window\.zeroStockWarehouseStaging\(move\)/);
   const sync=stage.slice(stage.indexOf('async function runSyncEngine'),stage.indexOf('async function renderSyncQueue'));
   assert.doesNotMatch(sync,/retryWebBookings|removeSyncedMovementMarker/);
+});
+
+test('preview returns 250 synthetic articles but refuses an oversized inventory rather than truncating it',async t=>{
+  const f=fixture(t);
+  function add(n){
+    const id='D'+n;
+    f.root().cartons[id]={id,article:String(n).padStart(4,'0'),name:'Zählprobe '+n,kind:'carton',stock:10};
+  }
+  for(let n=0;n<248;n++)add(n);
+  const within=await f.snapshot(uid);
+  assert.equal(within.cartons.length,250);
+  add(248);
+  await assert.rejects(f.snapshot(uid),{code:'WAREHOUSE_SYNC_RETRY'});
+  assert.equal(Object.keys(f.root().cartons).length,251);
+});
+
+test('preview returns 2,000 serials for one article but refuses 2,001 rather than hiding serials',async t=>{
+  const f=fixture(t);
+  const serials=Array.from({length:2001},(_,i)=>String(i+1).padStart(5,'0'));
+  const make=qty=>articles.assignContainerUnits({id:'C',article:'400',name:'Container',stock:qty,kind:'container'},serials.slice(0,qty),1);
+  f.root().cartons.C=make(2000);
+  assert.equal(Object.keys((await f.snapshot(uid)).cartons.find(row=>row.id==='C').containerUnits).length,2000);
+  f.root().cartons.C=make(2001);
+  await assert.rejects(f.snapshot(uid),{code:'WAREHOUSE_SYNC_RETRY'});
+});
+
+test('opening stock is not queued offline and a lost acknowledgement cannot double book',async t=>{
+  const f=fixture(t);f.makeAdmin();
+  f.root().cartons.C={id:'C',article:'400',name:'Container',stock:0,kind:'container'};
+  const count={articleId:'C',operationId:randomUUID(),qty:1,serialNumbers:['0401']};
+  f.net(false);
+  await assert.rejects(f.opening(count,uid),/NETWORK_OFFLINE/);
+  assert.equal(f.root().cartons.C.stock,0);
+  f.net(true);f.lose();
+  await assert.rejects(f.opening(count,uid),/NETWORK_RESPONSE_LOST/);
+  assert.equal(f.root().cartons.C.stock,1);
+  const again=await f.opening(count,uid);
+  assert.equal(again.stockAfter,1);
+  assert.equal(Object.keys(f.root().movements).length,1);
+  assert.deepEqual(f.root().movements[again.serverId].serialNumbers,['0401']);
+});
+
+test('combined response size is bounded even when each article and serial count is individually allowed',async t=>{
+  const f=fixture(t);
+  const labels=Array.from({length:1000},(_,i)=>'X'.repeat(105)+String(i+1).padStart(8,'0'));
+  const article=id=>articles.assignContainerUnits({id,article:id,name:'Langetiketten',stock:1000,kind:'container'},labels,1);
+  f.root().cartons.C=article('C');
+  const shown=Object.values((await f.snapshot(uid)).cartons.find(row=>row.id==='C').containerUnits);
+  assert.equal(shown.length,1000);
+  assert.equal(shown[0].number,labels[0]);
+  f.root().cartons.D=article('D');
+  await assert.rejects(f.snapshot(uid),{code:'WAREHOUSE_SYNC_RETRY'});
 });

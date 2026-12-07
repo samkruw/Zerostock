@@ -10,6 +10,9 @@ const own=(obj,key)=>obj&&Object.hasOwn(obj,key)?obj[key]:undefined;
 const strictText=(v,max)=>typeof v==='string'&&v.length<=max&&!/[\p{Cc}\p{Cf}]/u.test(v);
 const noteText=(v,max)=>typeof v==='string'&&v.length<=max&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\p{Cf}]/u.test(v);
 const cartonKey=v=>typeof v==='string'&&uidKey.test(v)&&!['__proto__','prototype','constructor'].includes(v);
+// A physical label can contain 120 UTF-16 code units. Its UTF-8 hex key can
+// be longer than an article ID; do not drop valid units from the projection.
+const containerUnitKey=v=>typeof v==='string'&&/^s(?:[a-f0-9]{2}){1,360}$/.test(v);
 function parse(body,platform){
   let value;
   if(typeof body!=='string'||Buffer.byteLength(body)>4096)fail(400,'Ungültige Lagerbuchung.');
@@ -90,14 +93,14 @@ function prepare(state,command,actorUid,user){
 }
 const pick=(record,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(record,k)).map(k=>[k,record[k]]));
 function androidSnapshot(state){
-  const rows=(obj,max)=>Object.entries(obj||{}).filter(([id,row])=>cartonKey(id)&&row&&typeof row==='object'&&!Array.isArray(row)).slice(0,max);
+  const rows=(obj,max,keyCheck=cartonKey)=>Object.entries(obj||{}).filter(([id,row])=>keyCheck(id)&&row&&typeof row==='object'&&!Array.isArray(row)).slice(0,max);
   const articles=rows(state.cartons,251).filter(([id,a])=>usable(id,a));
   if(articles.length>250||Object.keys(state.cartons||{}).length>250||Object.keys(state.instructions||{}).length>250)
     fail(503,'Lagerübersicht überschreitet die Vorschaugrenze.');
   const cartons=articles.map(([id,a])=>{
     const selected={...articleView(id,a),...pick(a,['location','min','warn','externalRef','active','catalogRevision','serialStock'])};
     if(a.kind==='container'&&a.containerUnits){
-      selected.containerUnits=Object.fromEntries(rows(a.containerUnits,2001).map(([id,u])=>[id,pick(u,['number','status','updatedAt','moveId','partner','reference'])]));
+      selected.containerUnits=Object.fromEntries(rows(a.containerUnits,2001,containerUnitKey).map(([id,u])=>[id,pick(u,['number','status','updatedAt','moveId','partner','reference'])]));
       if(Object.keys(a.containerUnits).length>2000)fail(503,'Artikel hat zu viele Container für die Vorschau.');
     }
     return selected;
