@@ -8,6 +8,7 @@ CHECKS = {
     "offline_upgrade": "Offline-Update im Emulator",
     "protected_local_booking": "geschützte Buchung im lokalen Test",
     "opening_stock_rehearsal": "Erstaufnahme im isolierten Android-/Firebase-Test",
+    "synthetic_capacity_and_reconnect": "Bestandsgrenzen und Netzabbruch mit synthetischen Daten",
     "android_recovery_rehearsal": "Android-Rückfall ohne Deinstallation im Emulator",
     "production_backend": "Produktivkonfiguration getrennt und ohne Tarifwechsel geprüft",
     "production_signed_apk": "V6-APK mit Arbeits-App-Signatur und höherem Versionscode geprüft",

@@ -12,11 +12,11 @@
     },
     "opening_stock_rehearsal": {
       "status": "passed",
-      "evidence": "https://github.com/samkruw/Zerostock/actions/runs/47906324324"
+      "evidence": "https://github.com/samkruw/Zerostock/actions/runs/47912474179"
     },
     "android_recovery_rehearsal": {
-      "status": "open",
-      "planned_run": "https://github.com/samkruw/Zerostock/actions/runs/47911903932"
+      "status": "passed",
+      "evidence": "https://github.com/samkruw/Zerostock/actions/runs/47911903932"
     },
     "production_backend": {
       "status": "open"
@@ -47,6 +47,10 @@
     },
     "owner_go_live": {
       "status": "open"
+    },
+    "synthetic_capacity_and_reconnect": {
+      "status": "passed",
+      "evidence": "https://github.com/samkruw/Zerostock/actions/runs/47912474179"
     }
   }
 }
