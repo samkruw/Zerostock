@@ -10,14 +10,43 @@
       "status": "passed",
       "evidence": "https://github.com/samkruw/Zerostock/commit/042e104b2d66185f9bec0fad32f80f4f2d82f7cd"
     },
-    "production_backend": {"status": "open"},
-    "production_signed_apk": {"status": "open"},
-    "data_retention_on_test_phone": {"status": "open"},
-    "protected_two_phone_sync": {"status": "open"},
-    "server_device_and_browser_access": {"status": "open"},
-    "admin_recovery": {"status": "open"},
-    "opening_stock": {"status": "open"},
-    "rollback": {"status": "open"},
-    "owner_go_live": {"status": "open"}
+    "opening_stock_rehearsal": {
+      "status": "passed",
+      "evidence": "https://github.com/samkruw/Zerostock/actions/runs/47906324324"
+    },
+    "android_recovery_rehearsal": {
+      "status": "open",
+      "planned_run": "https://github.com/samkruw/Zerostock/actions/runs/47911903932"
+    },
+    "production_backend": {
+      "status": "open"
+    },
+    "production_signed_apk": {
+      "status": "open"
+    },
+    "data_retention_on_test_phone": {
+      "status": "open"
+    },
+    "protected_two_phone_sync": {
+      "status": "open"
+    },
+    "server_device_and_browser_access": {
+      "status": "open"
+    },
+    "admin_recovery": {
+      "status": "open"
+    },
+    "opening_stock": {
+      "status": "open"
+    },
+    "capacity_and_offline_policy": {
+      "status": "open"
+    },
+    "rollback": {
+      "status": "open"
+    },
+    "owner_go_live": {
+      "status": "open"
+    }
   }
 }

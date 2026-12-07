@@ -36,3 +36,9 @@ Für die technische Kontrolle: [Freigabeliste](zerostock-v6-startfreigabe.json).
 Im geschützten Android-Bestand hat die Buchungsmaske eine eigene Auswahl **Erstaufnahme**. Nur freigegebene Admin-Geräte können sie online buchen. Container werden zur Vorschau in Gruppen von bis zu 40 Seriennummern erfasst; für Artikel ohne Seriennummer ist es eine Zählbuchung je Artikel. Die Seriennummern bleiben Text. Eine Wiederholung mit derselben Buchungs-ID erhöht den Bestand nicht erneut. Nach einer normalen Lagerbewegung ist die Erstaufnahme für diesen Artikel geschlossen. Im Journal ist sie als **Erstaufnahme** gekennzeichnet, ohne Liefer- oder Retourenauftrag.
 
 Die Funktion wurde lokal mit Testdaten geprüft. Die produktive Erstaufnahme und die Abnahme auf einem echten Arbeitsgerät bleiben offen.
+
+## Wiederholbare Selbstkontrolle
+
+`python3 .github/scripts/review-v6-candidate.py` prüft die erwarteten Grenzen der isolierten GitHub-Tests und zeigt die noch offenen Freigaben. Die Prüfung liest nur Dateien. Abschluss bedeutet nicht, dass sie eine Bereitstellung auslösen oder einen Online-Gerätetest ersetzen kann.
+
+Die Vorschau hat feste Grenzen: maximal 250 Artikel, 2'000 Seriennummern je Artikel, 200 zuletzt angezeigte Journalzeilen und eine begrenzte Antwortgrösse. Der heutige Pilot liest für einzelne Operationen zudem den gemeinsamen Firebase-Wurzelknoten. Darum vor Freigabe den erwarteten Bestand und Netzverlust mit realistischen Testdaten abnehmen, nicht bloss mit Artikel 400. Bei Netzverlust werden geschützte Buchungen in der Vorschau nicht als erfolgreich angezeigt.

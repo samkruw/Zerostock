@@ -7,6 +7,8 @@ from pathlib import Path
 CHECKS = {
     "offline_upgrade": "Offline-Update im Emulator",
     "protected_local_booking": "geschützte Buchung im lokalen Test",
+    "opening_stock_rehearsal": "Erstaufnahme im isolierten Android-/Firebase-Test",
+    "android_recovery_rehearsal": "Android-Rückfall ohne Deinstallation im Emulator",
     "production_backend": "Produktivkonfiguration getrennt und ohne Tarifwechsel geprüft",
     "production_signed_apk": "V6-APK mit Arbeits-App-Signatur und höherem Versionscode geprüft",
     "data_retention_on_test_phone": "Update und Erhalt lokaler Daten auf einem Testhandy geprüft",
@@ -14,6 +16,7 @@ CHECKS = {
     "server_device_and_browser_access": "Geräte- und Browserzugriff sowie Sperren serverseitig abgenommen",
     "admin_recovery": "Erstfreigabe und Ausweich-Admin geprüft",
     "opening_stock": "echter Nullstart und reguläre Erstaufnahme ohne Alt-/Testdaten abgenommen",
+    "capacity_and_offline_policy": "Bestandsumfang und Verhalten bei Netzverlust abgenommen",
     "rollback": "Rückfall ohne Löschung oder Fremdbuchungen geprüft",
     "owner_go_live": "ausdrückliche Freigabe zum Produktivwechsel dokumentiert",
 }
