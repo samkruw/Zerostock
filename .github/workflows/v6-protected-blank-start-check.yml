@@ -1,8 +1,13 @@
-name: ZeroStock protected blank-start check
+name: ZeroStock protected opening-stock check
 
 on:
   push:
-    branches: [feat/v6-protected-blank-start]
+    branches: [feat/v6-android-upgrade-gate]
+    paths:
+      - .github/workflows/v6-protected-blank-start-check.yml
+      - .github/scripts/v6-apk-assets.py
+      - .github/scripts/protected-preview-network-check.py
+      - cloud-build/**
 
 permissions:
   contents: read
@@ -55,7 +60,7 @@ jobs:
       - name: Compile the native release-format rehearsal APK
         working-directory: ${{ env.ZS_CHECK_SOURCE }}
         env:
-          ZEROSTOCK_VERSION_NAME: 6.0.0-beta.22
+          ZEROSTOCK_VERSION_NAME: 6.0.0-beta.23
           ZEROSTOCK_VERSION_CODE: ${{ github.run_number }}
         run: |
           node android-track/media-native/configure.mjs android
@@ -83,7 +88,7 @@ jobs:
           grep -Fxq 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/zerostock-signature.txt"
           grep -Fxq 'Number of signers: 1' "$RUNNER_TEMP/zerostock-signature.txt"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/zerostock-packaging.txt"
-          grep -Fq "package: name='ch.zerogen.zerostock.rehearsal' versionCode='$GITHUB_RUN_NUMBER' versionName='6.0.0-beta.22'" "$RUNNER_TEMP/zerostock-packaging.txt"
+          grep -Fq "package: name='ch.zerogen.zerostock.rehearsal' versionCode='$GITHUB_RUN_NUMBER' versionName='6.0.0-beta.23'" "$RUNNER_TEMP/zerostock-packaging.txt"
           grep -Fq "launchable-activity: name='ch.zerogen.zerostock.MainActivity'" "$RUNNER_TEMP/zerostock-packaging.txt"
           if grep -Eq 'android.permission.INTERNET|application-debuggable' "$RUNNER_TEMP/zerostock-packaging.txt"; then
             echo 'The native verification APK must be offline and non-debuggable.'
@@ -96,10 +101,14 @@ jobs:
           from zipfile import ZipFile
           with ZipFile(sys.argv[1]) as apk:
               dex = b''.join(apk.read(name) for name in apk.namelist() if re.fullmatch(r'classes[0-9]*\.dex', name))
+              html = apk.read('assets/public/index.html')
+              js = apk.read('assets/public/container-track.js')
+          assert b'id="openingBookOption"' in html
+          assert b'zeroStockWarehouseOpening' in js
           assert b'Lch/zerogen/zerostock/TrackPilotDevicePlugin;' in dex
           assert b'Lch/zerogen/zerostock/TrackMediaPlugin;' in dex and b'prepareEmailPhoto' in dex
           PYDEX
-          echo 'Offline rehearsal APK: release format, separate package, device proof and local media checked.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Offline rehearsal APK: release format, separate package, opening-stock UI, device proof and local media checked.' >> "$GITHUB_STEP_SUMMARY"
 
   firebase-demo:
     runs-on: ubuntu-24.04
@@ -125,7 +134,7 @@ jobs:
           CI: 'true'
           FIREBASE_EMULATORS_PATH: ${{ runner.temp }}/firebase-emulators
         run: |
-          node --experimental-sqlite --test             device-approval-service.test.mjs pilot-approval-repository.test.mjs             browser-warehouse.test.mjs android-warehouse-sync.test.mjs             track-warehouse-movement.test.mjs ../device-access/approval-ui.test.mjs
+          node --experimental-sqlite --test             device-approval-service.test.mjs pilot-approval-repository.test.mjs             rehearsal-first-admin.test.mjs             pilot-field-isolation.test.mjs             browser-warehouse.test.mjs android-warehouse-sync.test.mjs             track-warehouse-movement.test.mjs ../device-access/approval-ui.test.mjs
           ../rules-tests/node_modules/.bin/firebase emulators:exec \
             --config firebase.device-approval.json --project demo-zerostock-device-approval \
             --only auth,database --non-interactive \
