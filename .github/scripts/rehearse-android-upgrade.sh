@@ -6,6 +6,7 @@ package=ch.zerogen.zerostock.rehearsal
 app="$package/ch.zerogen.zerostock.MainActivity"
 baseline="$1"
 candidate="$2"
+recovery="$3"
 adb="$(command -v adb)"
 emulator="$(command -v emulator)"
 log="$RUNNER_TEMP/zerostock-rehearsal-emulator.log"
@@ -59,14 +60,18 @@ assert_started
 "$adb" shell am force-stop "$package"
 data="/data/user/0/$package"
 marker="$data/files/$marker_name"
+store_private_marker() {
+  local file="$1" value="$2"
+  "$adb" shell "test -d '$data' && mkdir -p '$data/files' &&
+    uid=\$(stat -c %u '$data') && gid=\$(stat -c %g '$data') &&
+    chown \"\$uid:\$gid\" '$data/files' &&
+    printf %s '$value' > '$file' &&
+    chown \"\$uid:\$gid\" '$file' && chmod 600 '$file' &&
+    restorecon '$data/files' '$file'"
+  [[ "$("$adb" exec-out cat "$file")" == "$value" ]]
+}
 sample=$(openssl rand -hex 24)
-"$adb" shell "test -d '$data' && mkdir -p '$data/files' &&
-  uid=\$(stat -c %u '$data') && gid=\$(stat -c %g '$data') &&
-  chown \"\$uid:\$gid\" '$data/files' &&
-  printf %s '$sample' > '$marker' &&
-  chown \"\$uid:\$gid\" '$marker' && chmod 600 '$marker' &&
-  restorecon '$data/files' '$marker'"
-[[ "$("$adb" exec-out cat "$marker")" == "$sample" ]]
+store_private_marker "$marker" "$sample"
 before=$("$adb" shell stat -c %u "$data" | tr -d '\r')
 
 "$adb" install -r --no-streaming "$candidate"
@@ -74,6 +79,9 @@ assert_version 64
 assert_started
 [[ "$("$adb" exec-out cat "$marker")" == "$sample" ]]
 [[ "$("$adb" shell stat -c %u "$data" | tr -d '\r')" == "$before" ]]
+v6_marker="$data/files/recovery-rehearsal-v6.txt"
+v6_sample=$(openssl rand -hex 24)
+store_private_marker "$v6_marker" "$v6_sample"
 if "$adb" install -r --no-streaming "$baseline" >"$RUNNER_TEMP/zerostock-downgrade.txt" 2>&1; then
   echo 'Unexpected rollback to lower version' >&2
   exit 1
@@ -81,8 +89,17 @@ fi
 grep -F 'INSTALL_FAILED_VERSION_DOWNGRADE' "$RUNNER_TEMP/zerostock-downgrade.txt"
 assert_version 64
 [[ "$("$adb" exec-out cat "$marker")" == "$sample" ]]
+[[ "$("$adb" exec-out cat "$v6_marker")" == "$v6_sample" ]]
+
+# This APK uses old source but a higher versionCode, not a forced downgrade.
+"$adb" install -r --no-streaming "$recovery"
+assert_version 65
+assert_started
+[[ "$("$adb" exec-out cat "$marker")" == "$sample" ]]
+[[ "$("$adb" exec-out cat "$v6_marker")" == "$v6_sample" ]]
+[[ "$("$adb" shell stat -c %u "$data" | tr -d '\r')" == "$before" ]]
 {
-  echo 'Offline Android update rehearsal passed (rebuilt V5.3.4 → V6).'
-  echo 'Same test signer, launch in both versions, synthetic app-private file retained, downgrade rejected.'
-  echo 'Does not verify production signing, existing inventory, user photos, or online booking.'
+  echo 'Offline Android update and recovery rehearsal passed (V5 code 63 → V6 code 64 → V5 source code 65).'
+  echo 'Same test signer, both synthetic app-private files retained, direct downgrade rejected.'
+  echo 'Does not verify datastore compatibility, production signing, user photos, or online booking.'
 } >>"$GITHUB_STEP_SUMMARY"
