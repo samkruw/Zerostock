@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "environment": "production",
+  "checks": {
+    "offline_upgrade": {
+      "status": "passed",
+      "evidence": "https://github.com/samkruw/Zerostock/actions/runs/47899122076"
+    },
+    "protected_local_booking": {
+      "status": "passed",
+      "evidence": "https://github.com/samkruw/Zerostock/commit/042e104b2d66185f9bec0fad32f80f4f2d82f7cd"
+    },
+    "production_backend": {"status": "open"},
+    "production_signed_apk": {"status": "open"},
+    "data_retention_on_test_phone": {"status": "open"},
+    "protected_two_phone_sync": {"status": "open"},
+    "server_device_and_browser_access": {"status": "open"},
+    "admin_recovery": {"status": "open"},
+    "opening_stock": {"status": "open"},
+    "rollback": {"status": "open"},
+    "owner_go_live": {"status": "open"}
+  }
+}
