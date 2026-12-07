@@ -32,3 +32,17 @@ Im Vorbereitungszweig gibt es einen Prüfer für einen aktiven Mitarbeiter mit f
 Der Vorbereitungszweig enthält das Menü, die Antragssicht mit automatischer Statusabfrage, den konfigurierbaren HTTP-Adapter und den serverseitigen Ablauf. Nur ein aktives Admin-Konto auf einem bereits freigegebenen Gerät kann bestätigen oder sperren. Die Sperre nutzt denselben Gerätedatensatz wie der Prüfer für Browserbuchungen. Das letzte Admin-Gerät wird nicht versehentlich ausgesperrt. Die Tests verknüpfen Oberfläche, Client und Server gegen Testdaten. Die Anbindung an produktive Authentifizierung, Schlüsselverwaltung und Storage-Transaktion sowie die Aktivierung im gebauten Client stehen aus. Keine Produktivänderung, kein Piloten-Update.
 
 Der Freigabedienst läuft nun für das isolierte Firebase-Demoprojekt mit echter E-Mail/Passwort-Anmeldung im Auth-Emulator und atomarer Speicherung im RTDB-Emulator. Dabei werden Freigabe, Mehrfachbestätigung, Sperre, gesperrtes Konto und verweigerter Direktzugriff geprüft. Ein Produktiv-Adapter, ein Test in einem signierten App-Build und das erste freigegebene reale Admin-Gerät sind noch nicht eingerichtet.
+
+## Android-Update ohne Neuinstallation
+
+- Die öffentlich veröffentlichte [ZeroStock 5.3.4](https://github.com/samkruw/Zerostock/releases/tag/v5.3.4) wurde als Referenz heruntergeladen und gegen die veröffentlichte Prüfsumme geprüft. APK-Identität: `ch.zerogen.zerostock`, `versionCode=63`, Produktionszertifikat mit SHA-256 `ea278794174af099e57faae01bc8c209a0fbc4fd95dfb3b702d8fa75a9436f8a`.
+- Der Online-Pilot 6.0.0-beta.21 trägt eine andere App-ID (`ch.zerogen.zerostock.pilot`) und eine andere Signatur. Die Offline-Vorschau hat ebenfalls eine separate Identität (`ch.zerogen.zerostock.rehearsal`). Keine davon ist ein Update für die Arbeits-App. App-Daten und lokale Fotos sind zwischen diesen Identitäten nicht automatisch verfügbar.
+- Vor Freigabe prüfen, welche APK auf den Arbeitsgeräten tatsächlich installiert ist. Für den künftigen signierten Kandidaten GitHub Actions mit dem vorhandenen Produktionszertifikat nutzen, nicht mit einem neuen Testschlüssel. Die Prüfroutine ist rein lesend und nutzt die Android SDK Build Tools auf dem Build-Rechner, kein Android Studio auf dem Benutzergerät:
+
+  ```sh
+  python3 .github/scripts/check-android-upgrade.py --build-tools /pfad/zu/build-tools \
+    bisherige-installierte-version.apk neuer-kandidat.apk
+  ```
+
+- Für die Freigabe muss der Kandidat auch die höchste bereits verteilte Versionsnummer übertreffen. Dann separat auf einem isolierten Handy mit repräsentativen lokalen Daten über die alte APK installieren und prüfen, dass Daten und Fotos erhalten bleiben. Die Prüfroutine ersetzt diesen Gerätetest nicht.
+- Nicht deinstallieren, um einen Versions- oder Signaturfehler zu umgehen. Rückfall vorab proben: Ist ein älterer App-Stand nötig, muss daraus ein kompatibles, produktiv signiertes Update mit höherer Versionsnummer gebaut werden. Vorab prüfen, ob dieser App-Stand das neuere lokale und serverseitige Datenformat lesen kann. Kein Zurücksetzen eines Bestands als impliziter Rückfall.
