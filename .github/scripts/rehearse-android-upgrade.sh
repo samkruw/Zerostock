@@ -24,13 +24,18 @@ for i in {1..120}; do
   sleep 2
 done
 [[ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
-"$adb" root
+# On a freshly booted AOSP image the first request can race the
+# adbd restart. The UID check, not the request's output, controls success.
 for i in {1..30}; do
   if [[ "$(timeout 4 "$adb" shell id -u 2>/dev/null | tr -d '\r' || true)" == 0 ]]; then break; fi
+  if (( i % 4 == 1 )); then timeout 5 "$adb" root || true; fi
   kill -0 "$emu_pid"
-  sleep 1
+  sleep 2
 done
-[[ "$("$adb" shell id -u | tr -d '\r')" == 0 ]]
+if [[ "$("$adb" shell id -u | tr -d '\r')" != 0 ]]; then
+  echo 'Cannot access the app-private test file on this isolated emulator.' >&2
+  exit 1
+fi
 "$adb" shell input keyevent 82
 
 assert_started() {

@@ -49,7 +49,7 @@ jobs:
             test -n "$manager"
             cmd="$(dirname "$manager")"
           fi
-          image='system-images;android-35;google_apis;x86_64'
+          image='system-images;android-35;default;x86_64'
           "$cmd/sdkmanager" --sdk_root="$ANDROID_HOME" --install emulator platform-tools "$image"
           "$ANDROID_HOME/emulator/emulator" -accel-check
           unset ANDROID_SDK_HOME
