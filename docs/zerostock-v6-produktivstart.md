@@ -52,3 +52,11 @@ Der Freigabedienst läuft nun für das isolierte Firebase-Demoprojekt mit echter
 - Der lokale Firebase-Abnahmetest legt nur das aktive Test-Admin-Konto an. Das erste Testhandy muss sich anmelden und selbst eine Gerätefreigabe anfragen. Bis zum Abgleich der sechsstelligen Nummer sind Administratoraktionen und Lagerbuchungen gesperrt.
 - Der getrennte Test-Operator bestätigt die offene Android-Anfrage für das vorab bekannte Konto. Die Bestätigung und der Journaleintrag erfolgen atomar. Ein falscher oder abgelaufener Code, deaktivierte Konten und ein zweiter Start werden abgewiesen. Ein einziger erfolgreicher Versuch genügt, auch wenn zwei Bestätigungen gleichzeitig eintreffen. Danach gelten die normalen Freigaben in der App.
 - Das ist kein öffentlich erreichbarer Freigabeweg. Die Prüfroutine akzeptiert nur das lokale Firebase-Demoprojekt mit beiden lokalen Emulatoren. Für den Produktivstart muss der separate, kontrollierte Operatorweg für das echte Projekt eingerichtet und mit einem zweiten vertrauenswürdigen Admin-Gerät als Ersatz getestet werden.
+
+## Verifizierter Stand vor dem Produktiv-Build
+
+Die veröffentlichten APKs 5.3.3 und 5.3.4 wurden anhand ihrer jeweiligen Prüfsumme und mit den Android-SDK-Tools geprüft. Beide verwenden die Produktions-App-ID und dasselbe Produktionszertifikat; die Android-Versionscodes sind 61 und 63. Der bisherige GitHub-Release-Bau für 5.3.4 hat erfolgreich mit diesem Zertifikat signiert. Das bestätigt den bisherigen Weg, nicht die aktuelle Verfügbarkeit des Signierschlüssels und nicht die Signatur eines V6-Builds.
+
+Der [isolierte Emulatorlauf](https://github.com/samkruw/Zerostock/actions/runs/47899122076) bestätigt Update ohne Deinstallation, Start und den Erhalt einer lokalen Testdatei. Beide Test-APKs hatten eine separate App-ID und wurden mit einem temporären Testschlüssel signiert. Der Lauf hat weder Arbeitsdaten noch echte Fotos oder Online-Buchungen geprüft.
+
+Den existierenden Online-Pilot nicht als Produktivserver umdeuten: Sein Gateway akzeptiert nur das Pilotprojekt. Die V6-Vorschau der geschützten Lagerbuchung ist weiterhin lokal gebunden. Eine Online-Probe muss Testdaten und Zugriffe vom Arbeitsbestand trennen. Kein Freigabe-Tag, keine produktive Regeländerung und kein Umhängen der bestehenden App allein zur Überprüfung der Signatur.
