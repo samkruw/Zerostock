@@ -46,3 +46,9 @@ Der Freigabedienst läuft nun für das isolierte Firebase-Demoprojekt mit echter
 
 - Für die Freigabe muss der Kandidat auch die höchste bereits verteilte Versionsnummer übertreffen. Dann separat auf einem isolierten Handy mit repräsentativen lokalen Daten über die alte APK installieren und prüfen, dass Daten und Fotos erhalten bleiben. Die Prüfroutine ersetzt diesen Gerätetest nicht.
 - Nicht deinstallieren, um einen Versions- oder Signaturfehler zu umgehen. Rückfall vorab proben: Ist ein älterer App-Stand nötig, muss daraus ein kompatibles, produktiv signiertes Update mit höherer Versionsnummer gebaut werden. Vorab prüfen, ob dieser App-Stand das neuere lokale und serverseitige Datenformat lesen kann. Kein Zurücksetzen eines Bestands als impliziter Rückfall.
+
+## Erstfreigabe im leeren Testbestand
+
+- Der lokale Firebase-Abnahmetest legt nur das aktive Test-Admin-Konto an. Das erste Testhandy muss sich anmelden und selbst eine Gerätefreigabe anfragen. Bis zum Abgleich der sechsstelligen Nummer sind Administratoraktionen und Lagerbuchungen gesperrt.
+- Der getrennte Test-Operator bestätigt die offene Android-Anfrage für das vorab bekannte Konto. Die Bestätigung und der Journaleintrag erfolgen atomar. Ein falscher oder abgelaufener Code, deaktivierte Konten und ein zweiter Start werden abgewiesen. Ein einziger erfolgreicher Versuch genügt, auch wenn zwei Bestätigungen gleichzeitig eintreffen. Danach gelten die normalen Freigaben in der App.
+- Das ist kein öffentlich erreichbarer Freigabeweg. Die Prüfroutine akzeptiert nur das lokale Firebase-Demoprojekt mit beiden lokalen Emulatoren. Für den Produktivstart muss der separate, kontrollierte Operatorweg für das echte Projekt eingerichtet und mit einem zweiten vertrauenswürdigen Admin-Gerät als Ersatz getestet werden.

@@ -13,13 +13,14 @@ import {calculateConfiguration} from '../overrides/src/articles.mjs';
 import {createTrackOperations} from '../android-track/track-operations.mjs';
 import {createTrackStore} from '../android-track/store.mjs';
 import {androidTrackWarehouseBookingClient,androidWarehouseArticleClient,androidWarehouseSnapshotClient,androidWarehouseInstructionClient,warehouseStagingEndpoint} from '../android-track/warehouse-sync.mjs';
-import {createRehearsalDeviceVerifier,pilotEnrollmentId,createPilotDeviceVerifier} from './pilot-device.mjs';
+import {createRehearsalDeviceVerifier,createPilotDeviceVerifier} from './pilot-device.mjs';
 import {createTrackService} from './service.mjs';
 import {createStagedWarehouseService} from './browser-warehouse-service.mjs';
 import {warehouseGatewayOnlyRules} from './warehouse-rules-policy.mjs';
 import {createRestTrackRepository} from './worker-firebase.mjs';
 import {createApprovalHttpHandler} from './device-approval-http.mjs';
 import {deviceEnrollmentKey} from './device-approval-service.mjs';
+import {createRehearsalFirstAdmin} from './rehearsal-first-admin.mjs';
 import {bookingProofBytes} from './browser-booking-policy.mjs';
 
 const verifyDevice=createRehearsalDeviceVerifier(projectId);
@@ -74,8 +75,6 @@ test('empty warehouse: protected callbacks receive and send one new serial witho
   const profile={role:'admin',name:'Demo',active:true},first=key(),second=key();
   const cartons={CT:{id:'400',kind:'container',article:'400',name:'TEST-400',location:'TEST',stock:0}};
   await db.ref('users/'+uid).set(profile);
-  // First admin only: local fixture bootstrap, not a public enrolment endpoint.
-  await db.ref('containerTrack/pilotDevices/'+pilotEnrollmentId(uid,first.deviceId)).set({uid,publicKey:first.publicKey,active:true,label:'Fixture Admin'});
   const verifyIdToken=token=>auth.verifyIdToken(token,true);
   const execute=createTrackService({verifyDevice,verifyIdToken,readProfile:async id=>(await db.ref('users/'+id).get()).val(),
     repository:createRestTrackRepository(rtdb)});
@@ -141,6 +140,24 @@ test('empty warehouse: protected callbacks receive and send one new serial witho
     return {s,ops,request,saveArticle,saveInstruction,approval,snapshot:()=>snapshot(uid)};
   }
   const a=device(first),b=device(second);
+  await assert.rejects(a.s.approve('write'),{status:403});
+  await assert.rejects(a.approval.list(),{status:403});
+  assert.deepEqual(await a.approval.status(),{status:'not-requested'});
+  const firstRequest=await a.approval.request();
+  assert.match(firstRequest.code,/^[0-9]{6}$/);
+  const firstAdmin=createRehearsalFirstAdmin({projectId,readAuthUser:uid=>auth.getUser(uid),
+    repository:createRestTrackRepository(rtdb,{accessPilot:true})});
+  const firstInput={uid,deviceId:first.deviceId,code:firstRequest.code};
+  const wrongCode=String((Number(firstRequest.code)+1)%1_000_000).padStart(6,'0');
+  await assert.rejects(firstAdmin({...firstInput,code:wrongCode}),{status:403});
+  await assert.rejects(a.s.approve('write'),{status:403});
+  assert.throws(()=>createRehearsalFirstAdmin({projectId:'zerostock-v6-pilot-xyz'}),/local ZeroStock emulators/);
+  const attempts=await Promise.allSettled([firstAdmin(firstInput),firstAdmin(firstInput)]);
+  assert.equal(attempts.filter(attempt=>attempt.status==='fulfilled').length,1);
+  assert.equal(attempts.find(attempt=>attempt.status==='rejected').reason.status,409);
+  assert.deepEqual(await a.approval.status(),{status:'approved'});
+  const audit=(await db.ref('containerTrack/deviceApproval/deviceApprovalAudit').get()).val();
+  assert.equal(Object.values(audit).filter(row=>row.action==='rehearsal-first-admin').length,1);
   await a.s.approve('write');
   await assert.rejects(b.s.approve('read'),{status:403});
   assert.deepEqual(await b.approval.status(),{status:'not-requested'});
