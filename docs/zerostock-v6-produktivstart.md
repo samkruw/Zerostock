@@ -64,3 +64,9 @@ Den existierenden Online-Pilot nicht als Produktivserver umdeuten: Sein Gateway 
 ## Getrennter Online-Testablauf im lokalen Emulator
 
 Die Testdaten liegen in einem festen, isolierten Teilbaum des Firebase-Demoprojekts. Die beiden simulierten Android-Clients und der Browser kommunizieren über einen lokalen HTTP-Server mit den geschützten Endpunkten. Der End-to-End-Test enthält Erstfreigabe, Ein- und Ausbuchung von Seriennummer 0401, Wiederholung ohne Doppelbuchung, Datumskorrektur, Sperren und abgewiesenen direkten Datenbankzugriff. Artikel 400 im nachgebildeten Nachbarbestand bleibt unverändert. Der Test ist weder ein öffentlicher Endpunkt noch eine Bereitstellung im laufenden Cloudflare/Firebase-Pilot; er benötigt keine neuen Cloud-Ressourcen.
+
+## Warum der laufende Cloud-Pilot nicht als getrenntes Lager getestet wird
+
+Ein zusätzlicher Test-Unterordner schützt vor vermischten Artikeln, isoliert aber den laufenden Pilot-Server nicht vollständig: Die Gerätefreigabe und Browserbuchungen lesen und schreiben für konsistente Berechtigungsprüfungen den gemeinsamen Firebase-Wurzelknoten. Im lokalen Test machte eine Änderung im benachbarten Test-Unterordner eine solche Transaktion ungültig und erzwang eine Wiederholung. Auch die 2-MiB-Grenze des bestehenden Adapters zählt beide Bereiche. Die Grenze betrifft den Adapter, nicht den Firebase-Speicherplan. Deshalb den bestehenden Worker nicht durch blosses Hinzufügen eines Unterordners für die neue Handy-Probe freigeben.
+
+Ohne neuen Cloud-Dienst kommt ein Test mit einer separaten APK und einem lokalen Testserver im selben WLAN infrage. Das prüft echte Android-Geräte ohne Arbeitsbestand, aber nicht die Erreichbarkeit unterwegs. Eine zweite Realtime-Database-Instanz im selben Firebase-Projekt setzt laut Firebase den Blaze-Tarif voraus und ist keine Lösung für den vereinbarten Spark-Betrieb.
