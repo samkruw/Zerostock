@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset ANDROID_SDK_HOME
 export ANDROID_SERIAL=emulator-5554
 package=ch.zerogen.zerostock.rehearsal
 app="$package/ch.zerogen.zerostock.MainActivity"
@@ -10,13 +11,15 @@ emulator="$(command -v emulator)"
 log="$RUNNER_TEMP/zerostock-rehearsal-emulator.log"
 marker_name=update-rehearsal-marker.txt
 
-"$emulator" -avd zerostock-upgrade -port 5554 -accel on -no-window -no-audio \
+test -s "$ANDROID_AVD_HOME/zerostock_upgrade.ini"
+"$emulator" -list-avds | grep -Fx zerostock_upgrade
+"$adb" start-server
+"$emulator" -avd zerostock_upgrade -port 5554 -accel on -no-window -no-audio \
   -no-snapshot -no-boot-anim -no-metrics -gpu swiftshader >"$log" 2>&1 &
 emu_pid=$!
 trap 'code=$?; if (( code != 0 )); then tail -80 "$log"; fi; kill "$emu_pid" 2>/dev/null || true' EXIT
-timeout 180 "$adb" wait-for-device
 for i in {1..120}; do
-  if [[ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+  if [[ "$(timeout 5 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then break; fi
   kill -0 "$emu_pid"
   sleep 2
 done

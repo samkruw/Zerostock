@@ -52,8 +52,19 @@ jobs:
           image='system-images;android-35;google_apis;x86_64'
           "$cmd/sdkmanager" --sdk_root="$ANDROID_HOME" --install emulator platform-tools "$image"
           "$ANDROID_HOME/emulator/emulator" -accel-check
-          printf 'no\n' | "$cmd/avdmanager" create avd --name zerostock-upgrade --package "$image" --force
+          unset ANDROID_SDK_HOME
+          export ANDROID_USER_HOME="$RUNNER_TEMP/zerostock-android-home"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$cmd/avdmanager" create avd --name zerostock_upgrade --package "$image" \
+            --path "$ANDROID_AVD_HOME/zerostock_upgrade.avd" --force
+          test -s "$ANDROID_AVD_HOME/zerostock_upgrade.ini"
+          test -s "$ANDROID_AVD_HOME/zerostock_upgrade.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx zerostock_upgrade
           printf '%s\n' "$ANDROID_HOME/emulator" "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          printf '%s\n' "ANDROID_USER_HOME=$ANDROID_USER_HOME" "ANDROID_EMULATOR_HOME=$ANDROID_EMULATOR_HOME" \
+            "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
 
       - name: Rebuild the published source with an offline rehearsal-only app ID
         working-directory: published-baseline
