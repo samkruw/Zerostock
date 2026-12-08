@@ -1,6 +1,7 @@
 import {createHash,createPublicKey,verify} from 'node:crypto';
 import {fail,validId} from './policy.mjs';
 import {rehearsalProjectId} from '../android-track/warehouse-rehearsal.mjs';
+import {productionProjectId} from './production-target.mjs';
 import {serverConfiguration} from './configuration.mjs';
 
 export const pilotDomain='zerostock.track.pilot.v1';
@@ -47,6 +48,10 @@ export function parsePilotEnrollment(value){
 
 export function createPilotDeviceVerifier(projectId){
   if(!pilotProjectPattern.test(projectId))throw Error('Pilot project required.');
+  return signedDeviceVerifier(projectId);
+}
+export function createProductionDeviceVerifier(projectId){
+  if(projectId!==productionProjectId)throw Error('ZeroStock V6 production project required.');
   return signedDeviceVerifier(projectId);
 }
 // Emulator-only entry point. Keep the live worker's project guards intact.

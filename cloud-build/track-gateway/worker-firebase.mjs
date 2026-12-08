@@ -2,6 +2,7 @@ import {pilotApprovalState} from './pilot-approval-repository.mjs';
 import {createPrivateKey,createPublicKey,sign,verify} from 'node:crypto';
 import {fail,validId} from './policy.mjs';
 import {pilotServerConfiguration} from './pilot-device.mjs';
+import {productionServerConfiguration} from './production-target.mjs';
 
 const oauthURL='https://oauth2.googleapis.com/token';
 const googleKeys='https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
@@ -26,8 +27,10 @@ async function boundedJson(response,limit){
   return JSON.parse(Buffer.concat(chunks,size).toString('utf8'));
 }
 
-export function createRestTrackRepository(rtdb,{accessPilot=false}={}){
-  const path=accessPilot?'':'containerTrack';
+
+export function createRestTrackRepository(rtdb,{accessPilot=false,productionState=false}={}){
+  if(productionState&&!accessPilot)throw Error('Production requires an atomic warehouse store.');
+  const path=productionState?'warehouseV6':accessPilot?'':'containerTrack';
   const options=accessPilot?{exportFormat:true}:{};
   const limit=accessPilot?2*maxState:maxState;
   return {async transact(work){
@@ -48,12 +51,14 @@ export function createRestTrackRepository(rtdb,{accessPilot=false}={}){
   }};
 }
 
-export function createWorkerFirebase(env,{request=fetch,now=Date.now}={}){
-  const {projectId,databaseURL}=pilotServerConfiguration(env);
+export function createWorkerFirebase(env,{request=fetch,now=Date.now,production=false}={}){
+  const {projectId,databaseURL}=production?productionServerConfiguration(env):pilotServerConfiguration(env);
   const acct=JSON.parse(env.TRACK_FIREBASE_SERVICE_ACCOUNT_JSON||'{}');
   if(acct.type!=='service_account'||acct.project_id!==projectId||
      !/^[a-z0-9-]+@/.test(acct.client_email||'')||!acct.client_email.endsWith('@'+projectId+'.iam.gserviceaccount.com'))
-    throw Error('A dedicated service account from the pilot project is required.');
+        throw Error('A dedicated service account from the configured Firebase project is required.');
+  if(production&&acct.client_email!=='zerostock-v6-gateway@'+projectId+'.iam.gserviceaccount.com')
+    throw Error('The ZeroStock V6 gateway service account is required.');
   const privateKey=createPrivateKey(acct.private_key);
   const http=async (url,opts={})=>{
     // Workers supports manual redirects rather than redirect:error.
@@ -134,5 +139,5 @@ export function createWorkerFirebase(env,{request=fetch,now=Date.now}={}){
     if(!res.ok)fail(503,'Profile unavailable');
     const profile=await boundedJson(res,32768);
     return profile?.active===true?profile:null;
-  },repository:createRestTrackRepository(rtdb),approvalRepository:createRestTrackRepository(rtdb,{accessPilot:true})};
+  },repository:createRestTrackRepository(rtdb),approvalRepository:createRestTrackRepository(rtdb,{accessPilot:true,productionState:production})};
 }

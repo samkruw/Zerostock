@@ -1,0 +1,15 @@
+name = "zerostock-v6-produktiv"
+main = "worker.production.mjs"
+compatibility_date = "2026-04-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = false
+
+[vars]
+TRACK_PROJECT_ID = "zerostock-v6-produktiv"
+TRACK_DATABASE_URL = "https://zerostock-v6-produktiv-default-rtdb.europe-west1.firebasedatabase.app/"
+ZS_WORKER_ORIGIN = "https://zerostock-v6-produktiv.blackwhitereligion.workers.dev"
+ZS_ANDROID_ACCESS = "locked"

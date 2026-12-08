@@ -76,7 +76,7 @@ function page(map,after){
 
 // The repository commits the callback's complete private subtree atomically.
 // All dependencies are supplied by the server adapter, never by an HTTP caller.
-export function createTrackService({verifyIdToken,decodeIntegrity,verifyDevice,readProfile,repository,now=Date.now}){
+export function createTrackService({verifyIdToken,decodeIntegrity,verifyDevice,readProfile,repository,atomicProfiles=false,now=Date.now}){
   return async function execute({idToken,message,integrityToken}){
     if(typeof idToken!=='string'||idToken.length>16000||typeof message!=='string'||
        Buffer.byteLength(message)>600*1024||typeof integrityToken!=='string'||integrityToken.length>40000)fail(400,'Ungültige Anfrage.');
@@ -92,19 +92,28 @@ export function createTrackService({verifyIdToken,decodeIntegrity,verifyDevice,r
     const checkDevice=verifyDevice?.({uid,idToken,message,integrityToken,envelope,time});
     const allowed=['authorize','list','sync','getGrants','setGrants','correctJobDate'];
     if(!allowed.includes(envelope.action))fail(400,'Unbekannte Aktion.');
-    const profile=await readProfile(uid);
-    if(!profile||profile.active===false||!['admin','employee'].includes(profile.role))fail(403,'Kein Modulzugriff.');
-    let target;
-    if(['getGrants','setGrants'].includes(envelope.action)){
-      if(profile.role!=='admin')fail(403,'Adminberechtigung erforderlich.');
-      target=validId(envelope.input.uid);
-      const employee=await readProfile(target);
-      if(target===uid||employee?.role!=='employee')fail(403,'Mitarbeiterkonto erforderlich.');
-      if(envelope.action==='setGrants')validateGrants(envelope.input.permissions);
+    const management=['getGrants','setGrants'].includes(envelope.action);
+    const target=management?validId(envelope.input.uid):undefined;
+    const requireRole=(profile,employee)=>{
+      if(!profile||(atomicProfiles?profile.active!==true:profile.active===false)||!['admin','employee'].includes(profile.role))
+        fail(403,'Kein Modulzugriff.');
+      if(management){
+        if(profile.role!=='admin')fail(403,'Adminberechtigung erforderlich.');
+        if(target===uid||employee?.role!=='employee'||(atomicProfiles&&employee.active!==true))
+          fail(403,'Mitarbeiterkonto erforderlich.');
+      }
+    };
+    let externalProfile;
+    if(!atomicProfiles){
+      externalProfile=await readProfile(uid);
+      requireRole(externalProfile,management?await readProfile(target):undefined);
     }
+    if(envelope.action==='setGrants')validateGrants(envelope.input.permissions);
     const nonceKey=digest(uid+'\n'+envelope.nonce);
     const executionId=randomUUID();
-    return repository.transact(state=>{
+    return repository.transact((state,users)=>{
+      const profile=atomicProfiles&&users&&Object.hasOwn(users,uid)?users[uid]:externalProfile;
+      if(atomicProfiles)requireRole(profile,management&&users&&Object.hasOwn(users,target)?users[target]:undefined);
       checkDevice?.(state);
       state.grants??={};state.records??={};state.events??={};state.nonces??={};
       const rights=grants(profile,state.grants[uid]);
