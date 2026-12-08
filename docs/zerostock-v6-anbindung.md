@@ -14,6 +14,13 @@ der alte Arbeitsbestand werden weder gelesen noch migriert. Fotos bleiben auf An
   Dienstkonto und sein Cloudflare-Secret sind nicht eingerichtet. Es gibt kein
   öffentliches Setup für den ersten Admin. Der Android-Build ist noch nicht angebunden.
 
+## Dienstkonto vorbereiten, ohne einen Schlüssel auszugeben
+
+1. In der [Google-Cloud-Konsole](https://console.cloud.google.com/iam-admin/serviceaccounts/project?authuser=0&project=zerostock-v6-produktiv&hl=de) das Projekt **ZeroStock V6 Produktiv** (`zerostock-v6-produktiv`) kontrollieren. Zuerst muss die Dienstkontenliste erreichbar sein. HTTP 403 an dieser Stelle ist kein Fehler beim Anlegen eines Kontos oder Schlüssels.
+2. Nur wenn das richtige Projekt offen ist und kein Upgrade verlangt wird: Dienstkonto **ZeroStock V6 Gateway** mit der ID `zerostock-v6-gateway` anlegen. Ist es bereits vorhanden, kein zweites Konto erstellen. Weder ein Pilot-Konto noch das Standardkonto des Firebase Admin SDK verwenden.
+3. Die [Firebase-Rollen](https://firebase.google.com/docs/projects/iam/roles-predefined-product) ausschliesslich in diesem Projekt zuweisen: **Firebase Realtime Database Admin** (`roles/firebasedatabase.admin`) für die atomaren Buchungen und **Firebase Authentication Viewer** (`roles/firebaseauth.viewer`) für die serverseitige Prüfung des Anmeldestatus. Keine Projektinhaber-/Editorrechte vergeben. Nach der Anlage zunächst ohne Schlüssel stoppen.
+4. Falls die Konsole blockiert, nur die betroffene Aktion und die nicht vertrauliche Fehlermeldung festhalten. Keine privaten Schlüssel oder Zugangsdaten im Chat, Repository oder in der APK. Bei der späteren Verbindung gehört ein benötigtes Geheimnis ausschliesslich in eine [verschlüsselte Worker-Secret-Bindung](https://developers.cloudflare.com/workers/configuration/secrets/).
+
 ## Vor öffentlicher Freigabe
 
 1. Den tatsächlichen Cloudflare-Tarif im Konto und das Spark-Projekt prüfen.
