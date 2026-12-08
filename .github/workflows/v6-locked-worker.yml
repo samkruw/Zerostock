@@ -1,0 +1,80 @@
+name: ZeroStock V6 locked Worker
+
+# Only a deliberate push of the release marker on this separate branch can run this job.
+on:
+  push:
+    branches: [deploy/v6-worker-locked]
+    paths:
+      - .github/deploy/v6-worker-locked.txt
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zerostock-v6-worker-locked
+  cancel-in-progress: false
+
+jobs:
+  deploy-locked:
+    if: github.repository == 'samkruw/Zerostock' && github.ref == 'refs/heads/deploy/v6-worker-locked'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: zerostock-v6-locked
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the explicit release marker
+        run: |
+          set -euo pipefail
+          test "$(cat .github/deploy/v6-worker-locked.txt)" = '07d501da1ac1abb2f6abb62d3a36a11c85a697ce'
+      - uses: actions/checkout@v4
+        with:
+          ref: 07d501da1ac1abb2f6abb62d3a36a11c85a697ce
+          path: verified-worker-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate locked target and build without deployment credentials
+        shell: bash
+        working-directory: verified-worker-source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '07d501da1ac1abb2f6abb62d3a36a11c85a697ce'
+          python3 - <<'PY'
+          from pathlib import Path
+          import tomllib
+          with Path("cloud-build/track-gateway/wrangler.production.toml").open("rb") as f:
+              c = tomllib.load(f)
+          assert c["name"] == "zerostock-v6-produktiv"
+          assert c["main"] == "worker.production.mjs"
+          assert c["preview_urls"] is False
+          assert c["vars"]["ZS_ANDROID_ACCESS"] == "locked"
+          assert c["vars"]["TRACK_PROJECT_ID"] == "zerostock-v6-produktiv"
+          assert not set(c) & {"route", "routes", "env"}
+          assert "TRACK_FIREBASE_SERVICE_ACCOUNT_JSON" not in c.get("vars", {})
+          PY
+          npm install --prefix "$RUNNER_TEMP/zs-wrangler" --no-fund --no-audit wrangler@4.170.0
+          "$RUNNER_TEMP/zs-wrangler/node_modules/.bin/wrangler" deploy --dry-run --config cloud-build/track-gateway/wrangler.production.toml
+      - name: Publish only the locked Worker
+        working-directory: verified-worker-source
+        env:
+          CLOUDFLARE_ACCOUNT_ID: 7f47fe8197a60d5b3fbc1807d0409cd5
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ZEROSTOCK_V6_CLOUDFLARE_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo 'Deployment secret missing; no deployment attempted.' >&2
+            exit 1
+          fi
+          "$RUNNER_TEMP/zs-wrangler/node_modules/.bin/wrangler" deploy --config cloud-build/track-gateway/wrangler.production.toml
+      - name: Verify locked status without sending any credentials
+        run: |
+          set -euo pipefail
+          base='https://zerostock-v6-produktiv.blackwhitereligion.workers.dev'
+          test "$(curl --fail --silent --show-error --max-time 15 --retry 5 --retry-delay 2 "$base/healthz")" = locked
+          for path in track warehouse device-approvals; do
+            test "$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' "$base/$path")" = 503
+          done
