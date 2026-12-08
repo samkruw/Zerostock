@@ -39,3 +39,9 @@ der alte Arbeitsbestand werden weder gelesen noch migriert. Fotos bleiben auf An
    Bei zu hohem Verbrauch zuerst den Datenaustausch verkleinern, nicht upgraden.
 5. Freigabeliste abarbeiten; echten Bestand neu aufnehmen, nicht aus Pilot oder
    Vorversion übernehmen.
+
+## Begrenzter Cloudflare-Zugang
+
+Cloudflare sieht das freigegebene Repository `samkruw/Zerostock`. Nicht den automatischen Build-Token anlegen: Das Formular weist ihm auch Schreibrechte für Speicher, Queues und weitere hier nicht benötigte Dienste zu. Stattdessen einen kurzlebigen, auf das richtige Cloudflare-Konto beschränkten Token für die Worker-Bereitstellung verwenden und nicht in Chat, Repository oder Runtime-Variablen kopieren. Firebase-Zugang und Cloudflare-Deployment-Zugang strikt getrennt halten.
+
+Nur den geprüften Commit und `wrangler.production.toml` für den eigenen Worker verwenden. Keine Builds aus `main` oder Vorschauen automatisch aktivieren. Erst im gesperrten Modus ohne Firebase-Secret bereitstellen, dann `/healthz` und die geschlossen bleibenden Buchungsrouten prüfen. Das ist noch kein Arbeitsbetrieb.
