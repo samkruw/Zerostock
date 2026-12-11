@@ -13,3 +13,6 @@ Show that the pinned production adapter can obtain a scoped Google token, look u
 
 ## Analyse and validate
 Existing Worker health is a lock-state check, not a Firebase check. Existing Worker tests inject an identity stub. This test exercises the underlying OAuth assertion, account lookup and database adapter as a separate layer. Run this test and the gateway regression suite with no credentials.
+
+## Approved cloud rehearsal
+Owner approved one temporary, internal read test. No HTTP check route is added. Keep the existing HTTP handler unchanged. A bounded cron handler uses the deployed service account, reads a random empty path outside inventory and looks up a synthetic account ID. No database writes. Logs contain only status and a non-secret run identifier. Remove the cron trigger and restore the previously reviewed locked code; verify closed routes. Stop if the existing secret cannot be inherited or the free limit would be exceeded.
