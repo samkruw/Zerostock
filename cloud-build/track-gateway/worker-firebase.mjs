@@ -134,7 +134,24 @@ export function createWorkerFirebase(env,{request=fetch,now=Date.now,production=
     return http(databaseURL+path+'.json'+(exportFormat?'?format=export':''),{method,headers:requestHeaders,body});
   }
 
-  return {projectId,verifyIdToken,readProfile:async uid=>{
+  async function internalReadinessProbe(uid){
+    if(!production||env.ZS_ANDROID_ACCESS!=='locked'||!/^zs_probe_[0-9a-f]{32}$/.test(uid))
+      fail(403,'Readiness probe unavailable');
+    const res=await http('https://identitytoolkit.googleapis.com/v1/projects/'+projectId+'/accounts:lookup',{
+      method:'POST',headers:{'Authorization':'Bearer '+await accessToken(),'Content-Type':'application/json'},
+      body:JSON.stringify({localId:[uid]})
+    });
+    if(!res.ok)fail(503,'Readiness identity check failed');
+    const result=await boundedJson(res,16384);
+    if(!result||typeof result!=='object'||Array.isArray(result)||
+      (result.users!==undefined&&(!Array.isArray(result.users)||result.users.length!==0)))
+      fail(503,'Readiness identity check failed');
+    const db=await rtdb('__zerostock_readiness/'+uid,{headers:{'X-Firebase-ETag':'true'}});
+    if(!db.ok||!db.headers.get('etag')||await boundedJson(db,4096)!==null)
+      fail(503,'Readiness database check failed');
+  }
+
+  return {projectId,verifyIdToken,internalReadinessProbe,readProfile:async uid=>{
     const res=await rtdb('users/'+encodeURIComponent(validId(uid)));
     if(!res.ok)fail(503,'Profile unavailable');
     const profile=await boundedJson(res,32768);
