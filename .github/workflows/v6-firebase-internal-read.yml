@@ -1,0 +1,114 @@
+name: ZeroStock V6 internal read-only Firebase probe
+on:
+  push:
+    branches: [deploy/v6-worker-locked]
+    paths: [.github/deploy/v6-firebase-internal-read.txt]
+permissions:
+  contents: read
+concurrency:
+  group: zerostock-v6-worker-locked
+  cancel-in-progress: false
+jobs:
+  internal-probe:
+    if: github.repository == 'samkruw/Zerostock' && github.ref == 'refs/heads/deploy/v6-worker-locked'
+    timeout-minutes: 28
+    runs-on: ubuntu-24.04
+    environment: zerostock-v6-locked
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact approved marker
+        run: test "$(cat .github/deploy/v6-firebase-internal-read.txt)" = '104adc171d136225c82389a4b58e73f1a747c00d'
+      - uses: actions/checkout@v4
+        with:
+          ref: 104adc171d136225c82389a4b58e73f1a747c00d
+          path: probe
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 07d501da1ac1abb2f6abb62d3a36a11c85a697ce
+          path: restore
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate immutable targets and test the probe without Cloudflare credentials
+        run: |
+          set -euo pipefail
+          cmp probe/cloud-build/track-gateway/worker.production.mjs restore/cloud-build/track-gateway/worker.production.mjs
+          cmp probe/cloud-build/track-gateway/wrangler.production.toml restore/cloud-build/track-gateway/wrangler.production.toml
+          python3 - <<'PY'
+          from pathlib import Path
+          import tomllib
+          p=Path('restore/cloud-build/track-gateway/wrangler.production.toml')
+          data=tomllib.loads(p.read_text())
+          assert data['name']=='zerostock-v6-produktiv'
+          assert data['main']=='worker.production.mjs'
+          assert data['workers_dev'] is True and data['preview_urls'] is False
+          assert data['observability']=={'enabled':False}
+          assert not set(data)&{'route','routes','env','triggers'}
+          assert data['vars']==dict(TRACK_PROJECT_ID='zerostock-v6-produktiv',
+              TRACK_DATABASE_URL='https://zerostock-v6-produktiv-default-rtdb.europe-west1.firebasedatabase.app/',
+              ZS_WORKER_ORIGIN='https://zerostock-v6-produktiv.blackwhitereligion.workers.dev',
+              ZS_ANDROID_ACCESS='locked')
+          Path('restore/cloud-build/track-gateway/wrangler.restore.toml').write_text(p.read_text()+'\n[triggers]\ncrons = []\n')
+          PY
+          g=probe/cloud-build/track-gateway
+          node --test "$g/firebase-readiness.test.mjs" "$g/worker.internal-readiness.test.mjs" "$g/worker.production.test.mjs"
+          npm install --prefix "$RUNNER_TEMP/zs-wrangler" --no-fund --no-audit wrangler@4.170.0
+          "$RUNNER_TEMP/zs-wrangler/node_modules/.bin/wrangler" deploy --dry-run --config restore/cloud-build/track-gateway/wrangler.restore.toml
+      - name: Deploy the timed scheduled probe and observe only its status
+        env:
+          CLOUDFLARE_ACCOUNT_ID: 7f47fe8197a60d5b3fbc1807d0409cd5
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ZEROSTOCK_V6_CLOUDFLARE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          w="$RUNNER_TEMP/zs-wrangler/node_modules/.bin/wrangler"
+          g=probe/cloud-build/track-gateway
+          start=$(date +%s)
+          end=$((start+18*60))
+          sed 's/main = "worker.production.mjs"/main = "worker.internal-readiness.mjs"/' "$g/wrangler.production.toml" > "$g/wrangler.probe.toml"
+          printf 'ZS_PROBE_START = "%s000"\nZS_PROBE_END = "%s000"\nZS_PROBE_RUN = "%s"\n\n[triggers]\ncrons = ["* * * * *"]\n' "$start" "$end" "$GITHUB_RUN_ID" >> "$g/wrangler.probe.toml"
+          "$w" deploy --dry-run --config "$g/wrangler.probe.toml"
+          touch "$RUNNER_TEMP/zs-probe-deployment-attempted"
+          "$w" deploy --config "$g/wrangler.probe.toml"
+          umask 077
+          "$w" tail zerostock-v6-produktiv --format json > "$RUNNER_TEMP/zs-probe-events" 2>&1 &
+          tailpid=$!
+          trap 'kill "$tailpid" 2>/dev/null || true; rm -f "$RUNNER_TEMP/zs-probe-events"' EXIT
+          while [ "$(date +%s)" -lt "$((end+20))" ]; do
+            if grep -Fq "ZS_FIREBASE_READINESS:$GITHUB_RUN_ID:PASS" "$RUNNER_TEMP/zs-probe-events"; then
+              echo 'Read-only Firebase check passed from Cloudflare.'
+              exit 0
+            fi
+            if grep -Fq "ZS_FIREBASE_READINESS:$GITHUB_RUN_ID:FAIL" "$RUNNER_TEMP/zs-probe-events"; then
+              echo 'Read-only Firebase check failed from Cloudflare.'
+              exit 1
+            fi
+            kill -0 "$tailpid" 2>/dev/null || { echo 'Private Cloudflare event stream unavailable.'; exit 1; }
+            sleep 8
+          done
+          echo 'No matching Cloudflare event was observed; connection unverified.'
+          exit 1
+      - name: Always restore original locked code and remove the temporary cron
+        if: always()
+        env:
+          CLOUDFLARE_ACCOUNT_ID: 7f47fe8197a60d5b3fbc1807d0409cd5
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ZEROSTOCK_V6_CLOUDFLARE_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -f "$RUNNER_TEMP/zs-probe-deployment-attempted" ] || exit 0
+          "$RUNNER_TEMP/zs-wrangler/node_modules/.bin/wrangler" deploy --config restore/cloud-build/track-gateway/wrangler.restore.toml
+          base=https://zerostock-v6-produktiv.blackwhitereligion.workers.dev
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if [ "$(curl -fsS --max-time 6 "$base/healthz")" = locked ]; then break; fi
+            sleep 3
+          done
+          test "$(curl -fsS --max-time 6 "$base/healthz")" = locked
+          for route in track warehouse device-approvals; do
+            test "$(curl -sS --max-time 6 -o /dev/null -w '%{http_code}' "$base/$route")" = 503
+          done
