@@ -27,7 +27,7 @@ const token = assertion({alg:'RS256',kid:'synthetic'}, {
   iat:epoch, auth_time:epoch, exp:epoch+3600,
 }, issuer.privateKey);
 
-function setup({disabled=false, unavailable=false, denyWrite=false, blank=false}={}) {
+function setup({disabled=false, unavailable=false, denyWrite=false, blank=false, probe=false, occupied=false}={}) {
   const seen = [];
   let state = blank ? null : {users:{[uid]:{active:true,role:'employee'}}};
   let etag = '"rev0"';
@@ -55,10 +55,17 @@ function setup({disabled=false, unavailable=false, denyWrite=false, blank=false}
       assert.equal(headers.get('Authorization'),'Bearer synthetic-access');
       if (url === lookup) {
         assert.equal(opts.method,'POST');
-        assert.deepEqual(JSON.parse(opts.body),{localId:[uid]});
+        assert.deepEqual(JSON.parse(opts.body),{localId:[probe?'zs_probe_'+'0'.repeat(32):uid]});
+        if(probe){seen.push('probe-lookup');return Response.json({});}
         seen.push('lookup');
         return unavailable ? new Response(null,{status:403}) :
           Response.json({users:[{localId:uid,validSince:String(epoch-1),disabled}]});
+      }
+      if (probe && url === db + '__zerostock_readiness/zs_probe_'+'0'.repeat(32)+'.json') {
+        assert.equal(opts.method,'GET');
+        assert.equal(headers.get('X-Firebase-ETag'),'true');
+        seen.push('probe-get');
+        return Response.json(occupied?{synthetic:true}:null,{headers:{etag}});
       }
       if (url === db + 'warehouseV6.json?format=export' && opts.method === 'GET') {
         assert.equal(headers.get('X-Firebase-ETag'),'true');
@@ -110,4 +117,16 @@ test('a blank database fails closed until the first profile is prepared outside 
     e=>e.status===503 && /Pilotprofile/.test(e.message));
   assert.deepEqual(seen,['keys','oauth','lookup','get']);
   assert.equal(state(),null);
+});
+
+test('internal probe reaches only the isolated empty node and performs no database write',async()=>{
+  const id='zs_probe_'+'0'.repeat(32);
+  const {adapter,seen}=setup({probe:true});
+  await assert.rejects(adapter.internalReadinessProbe('a-real-user'),e=>e.status===403);
+  assert.deepEqual(seen,[]);
+  await adapter.internalReadinessProbe(id);
+  assert.deepEqual(seen,['oauth','probe-lookup','probe-get']);
+  const busy=setup({probe:true,occupied:true});
+  await assert.rejects(busy.adapter.internalReadinessProbe(id),e=>e.status===503);
+  assert.deepEqual(busy.seen,['oauth','probe-lookup','probe-get']);
 });
