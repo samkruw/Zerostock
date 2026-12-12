@@ -1,0 +1,16 @@
+# ZeroStock V6: Erstes Admin-Gerät bei gesperrtem Zugang
+
+## Constitution / Grenzen
+CHF 0. Keine öffentliche Ersteinrichtung, kein Freischalten des Workers, keine Änderung am Pilot oder Arbeitsbestand, keine Schlüssel in GitHub, Logs, Chat oder APK. Diese Branch enthält nur eine isolierte Probe. Jeder produktive Rollen- oder Gerätewechsel erfordert eine gesonderte Freigabe.
+
+## Specify / Clarify
+Der Gerätebesitz wird ausserhalb des Workers geprüft: Der Betreiber erzeugt eine gültige, kurzlebige Herausforderung nach Zuordnung eines freigegebenen Firebase-Kontos im exakten Projekt. Der Betreiber übergibt sie direkt an das physisch vorhandene Android-Gerät. Dieses signiert mit genau dem Android-Geräteschlüssel, den derselbe App-Build später bei normalen Anfragen verwendet. Der Betreiber übernimmt die Antwort direkt vom Gerät zurück. Ein öffentlicher Schlüssel oder Anzeigename alleine genügt nicht. Bei der Produktivumsetzung dürfen Identität, QR-Codes und Antworten nicht durch Chat oder unsichere Zwischenablage laufen; der Nachweis enthält weder Authentifizierungstoken noch private Schlüssel. Die App muss das ausgewählte Projekt und den Kontowechsel vor und nach dem Signieren prüfen. Für diese Probe werden Android-Schlüssel mit Node als Testfixture erzeugt.
+
+## Plan / Tasks / Analyse
+1. Probe: versioniertes Format mit Domänentrennung, Projekt/Konto, 32-Byte-Zufallswert und höchstens fünf Minuten Gültigkeit; P-256/SPKI und striktes base64url. Der Betreiber muss die lokal ausgestellte Herausforderung unverändert wiederfinden; vom Gerät gelieferte Angaben können sie nicht ersetzen. Für den produktiven Modus muss die physische Zuordnung des Fingerabdrucks zum Handy separat im Betreiber-UI bestätigt werden. Keine öffentliche API und keine Netzwerkverbindung in der Probe.
+2. Offen: Native Android-Anbindung an die vorhandene Keystore-Identität; der Benutzer kann die Prüfanfrage auf dem Gerät anzeigen und nach Sichtprüfung bestätigen. Tests für identischen Geräteschlüssel im freigeschalteten Normalbetrieb, für Kontowechsel und unterschiedliche App-Umgebungen.
+3. Offen: Separates Betreiberwerkzeug mit kurzlebigen, projektspezifischen Betreiberrechten; zunächst nur Dry-Run. Es darf die Normalfreigabe nicht ersetzen. Vor einem genehmigten Schreibvorgang aktive/verifizierte Firebase-Identität prüfen. In einer Datenbank-Transaktion den Einmal-Nachweis verbrauchen, prüfen, dass noch keine Erstfreigabe erfolgt und weder fremde Admin-Profile noch bestehende Geräte überschrieben werden, nur das neue Admin-Profil und sein Gerät erfassen, und Audit-Eintrag ohne Token/Beweisinhalt schreiben. Keine Inventarbereiche verändern. Keine Live-Konfiguration im Test-Job.
+4. Offen: Zweites Admin-Gerät vor dem Start unabhängig registrieren. Für den Verlust aller Geräte separat einen Betreiber-Notfallweg testen, der keinen einzelnen verlorenen Schlüssel reaktiviert und den normalen Erstfreigabe-Pfad nicht erneut öffnet.
+
+## Validate
+Isolierter Job mit Wegwerf-Schlüsseln: korrektes Gerät fällt unter erwartetes Projekt/Konto; abgelaufene, vertauschte und manipulierte Nachweise sowie Schlüsseltausch werden abgewiesen. Kryptografische Prüfung allein ist **kein** Einmalschutz und keine Freigabe. Die späteren Firebase-Transaktionen und echten Android-Nachweise müssen getrennt validiert werden. Der Live-Worker und Firebase bleiben unverändert.
