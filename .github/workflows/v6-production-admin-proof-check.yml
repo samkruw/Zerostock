@@ -1,0 +1,38 @@
+name: ZeroStock production proof source check
+on:
+  push:
+    branches: [test/v6-production-admin-proof]
+    paths:
+      - .github/workflows/v6-production-admin-proof-check.yml
+      - specs/v6-production-admin-proof/**
+      - cloud-build/android-track/production-admin-proof.mjs
+      - cloud-build/android-track/pilot-native/ProductionAdminProofPolicy.java
+      - cloud-build/track-gateway/production-admin-proof.mjs
+permissions:
+  contents: read
+jobs:
+  verify-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run proof and rehearsal regression tests
+        run: node --test specs/v6-production-admin-proof/proof.test.mjs specs/v6-first-admin-offline-proof/{proof,operator-dry-run}.test.mjs
+      - name: Compare Java and JavaScript proof formats and check the certificate pin
+        run: |
+          dir=specs/v6-production-admin-proof
+          mkdir -p "$RUNNER_TEMP/proof-classes"
+          javac -d "$RUNNER_TEMP/proof-classes" cloud-build/android-track/pilot-native/ProductionAdminProofPolicy.java "$dir/NativePolicyTest.java"
+          node "$dir/native-interop.mjs" "$RUNNER_TEMP/proof-classes"
+          pin="$(sed -n -E 's/.*String CERT = "([a-f0-9]{64})";/\1/p' cloud-build/android-track/pilot-native/ProductionAdminProofPolicy.java)"
+          test "${#pin}" -eq 64
+          grep -Fq "EXPECTED_CERT_SHA256=$pin" .github/workflows/android-apk.yml
