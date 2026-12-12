@@ -1,5 +1,6 @@
 package ch.zerogen.zerostock;
 
+import android.app.AlertDialog;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
@@ -11,6 +12,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import org.json.JSONObject;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
@@ -22,6 +24,7 @@ import java.security.spec.ECGenParameterSpec;
 @CapacitorPlugin(name = "TrackPilotDevice")
 public class TrackPilotDevicePlugin extends Plugin {
     private static final String ALIAS = "zerostock.track.pilot.device.v1";
+    private boolean labDialogOpen; // Read and written only on the Android UI thread.
     private static final String PILOT_PACKAGE = "ch.zerogen.zerostock.pilot";
 
     private String b64(byte[] bytes) {
@@ -83,6 +86,74 @@ public class TrackPilotDevicePlugin extends Plugin {
         } catch (Exception e) {
             call.reject("Pilotsignatur nicht verfügbar.");
         }
+    }
+
+    private static long labInteger(JSONObject request, String field) throws Exception {
+        Object value = request.get(field);
+        if (!(value instanceof Integer) && !(value instanceof Long)) throw new SecurityException();
+        return ((Number) value).longValue();
+    }
+
+    @PluginMethod
+    public void prepareOfflineLabProof(PluginCall call) {
+        String packageName = getContext().getPackageName();
+        if (!AdminOfflineLabProof.PACKAGE.equals(packageName) || getActivity() == null) {
+            call.reject("Nur in der Offline-Vorschau verfügbar.");
+            return;
+        }
+        String raw = call.getString("request", "");
+        if (raw == null || raw.length() > 512) {
+            call.reject("Ungültige Testanfrage.");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            if (labDialogOpen || getActivity().isFinishing() || getActivity().isDestroyed()) {
+                call.reject("Testanfrage nicht verfügbar.");
+                return;
+            }
+            try {
+                JSONObject request = new JSONObject(raw);
+                if (request.length() != 6) throw new SecurityException();
+                String project = request.getString("project"), uid = request.getString("uid"),
+                    deviceId = request.getString("deviceId"), nonce = request.getString("nonce");
+                long issuedAt = labInteger(request, "issuedAt"), expiresAt = labInteger(request, "expiresAt");
+                KeyStore.PrivateKeyEntry initial = entry(false);
+                byte[] publicKey = initial.getCertificate().getPublicKey().getEncoded();
+                String actualId = b64(MessageDigest.getInstance("SHA-256").digest(publicKey));
+                AdminOfflineLabProof.payload(packageName, project, uid, deviceId, actualId, nonce,
+                    issuedAt, expiresAt, System.currentTimeMillis());
+                AlertDialog dialog = new AlertDialog.Builder(getActivity())
+                    .setTitle("Test-Gerätenachweis bestätigen")
+                    .setMessage("Nur für das Demokonto. Es wird kein Gerät freigegeben.\n\nGerätekennung: " + actualId)
+                    .setNegativeButton("Abbrechen", (view, which) -> call.reject("Test abgebrochen."))
+                    .setOnCancelListener(view -> call.reject("Test abgebrochen."))
+                    .setPositiveButton("Test signieren", (view, which) -> {
+                        try {
+                            if (getActivity().isFinishing() || getActivity().isDestroyed()) throw new SecurityException();
+                            KeyStore.PrivateKeyEntry identity = entry(false);
+                            byte[] key = identity.getCertificate().getPublicKey().getEncoded();
+                            byte[] bytes = AdminOfflineLabProof.payload(packageName, project, uid, deviceId,
+                                b64(MessageDigest.getInstance("SHA-256").digest(key)), nonce,
+                                issuedAt, expiresAt, System.currentTimeMillis());
+                            Signature signer = Signature.getInstance("SHA256withECDSA");
+                            signer.initSign(identity.getPrivateKey());
+                            signer.update(bytes);
+                            JSObject result = new JSObject();
+                            result.put("publicKey", b64(key));
+                            result.put("signature", b64(signer.sign()));
+                            call.resolve(result);
+                        } catch (Exception ignored) {
+                            call.reject("Testnachweis nicht verfügbar.");
+                        }
+                    }).create();
+                dialog.setOnDismissListener(view -> labDialogOpen = false);
+                labDialogOpen = true;
+                dialog.show();
+            } catch (Exception ignored) {
+                labDialogOpen = false;
+                call.reject("Testanfrage passt nicht oder ist abgelaufen.");
+            }
+        });
     }
 
     @PluginMethod

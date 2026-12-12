@@ -6,6 +6,7 @@ import {createWarehouseDisplay} from './warehouse-display.mjs';
 import {formatOperationDate,jobDate} from './job-date.mjs';
 import {createTrackOperations} from './track-operations.mjs';
 import {isWarehouseRehearsal} from './warehouse-rehearsal.mjs';
+import {mountAdminOfflineLab} from './admin-offline-lab.mjs';
 import { mountTrack } from './ui.mjs';
 import { createTrackStore } from './store.mjs';
 import { createMedia } from './media.mjs';
@@ -49,6 +50,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
   const rehearsal=isWarehouseRehearsal(config)&&platform==='android';
   const device=(rehearsal||config.pilotProjectId)&&platform==='android'?registerPlugin('TrackPilotDevice'):null;
   if(rehearsal){
+    mountAdminOfflineLab(device,document.querySelector('#authGate .authCard'));
     const options={getUser,projectId:config.warehouseStageProjectId,
       getDevice:()=>device.publicIdentity(),sign:async payload=>(await device.sign({payload})).signature};
     window.zeroStockWarehouseStaging=androidWarehouseMovementClient(options);

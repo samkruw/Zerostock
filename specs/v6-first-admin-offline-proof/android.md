@@ -1,0 +1,6 @@
+# Android-Labor: Admin-Gerätenachweis
+
+- Ziel: den vorhandenen P-256-Android-Keystore-Schlüssel der getrennten Vorschau verwenden. Das normale Konto, der Pilot, Firebase und die produktive APK bleiben unverändert.
+- Die Offline-Vorschau zeigt eine Testfunktion auf dem Anmeldebildschirm und verwendet ausschliesslich das synthetische Projekt und Konto. Die native Bridge prüft zusätzlich die Vorschau-Paket-ID und den lokalen Fingerabdruck. Sie lässt erst nach einer nativen Bestätigung signieren und prüft die kurze Gültigkeit danach erneut.
+- Die Testanfrage signiert nur das eigene Protokollformat. Generische Lager- oder Freigabesignaturen erhalten dadurch keine neue Domäne. Das Ergebnis enthält ausschliesslich öffentlichen Schlüssel und Signatur, keinen Login-Token. Keine automatische Übertragung oder Freigabe.
+- Abnahme im Labor: JS lehnt falsche Projekte, Konten, Schlüsselkennungen und abgelaufene Anfragen vor dem Aufruf der Bridge ab. Die native Prüfung wird durch einen plattformübergreifenden Signaturtest abgesichert. Die isolierte Android-APK wird auf Erstellbarkeit und ihre Offline-Berechtigungen geprüft. Der physische Android Keystore und eine echte Admin-Erstfreigabe sind getrennte Abnahmen.

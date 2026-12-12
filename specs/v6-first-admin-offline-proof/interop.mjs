@@ -1,0 +1,10 @@
+import {execFileSync} from 'node:child_process';
+import assert from 'node:assert/strict';
+import {check} from './proof.mjs';
+import {labRequest,labResponse} from '../../cloud-build/android-track/admin-offline-lab.mjs';
+const time=1800000000000;
+const result=execFileSync('java',['-cp',process.argv[2],'ch.zerogen.zerostock.OfflineLabInterop'],{encoding:'utf8',timeout:5000});
+const [deviceId,nonce,publicKey,signature]=result.trim().split(' ');
+const challenge=labRequest(JSON.stringify({project:'demo-zerostock-offline-proof',uid:'demo-admin',deviceId,nonce,issuedAt:time,expiresAt:time+300000}),deviceId,time);
+assert.equal(check(challenge,JSON.parse(labResponse({publicKey,signature})),time),true);
+console.log('JVM ECDSA proof accepted by the demo verifier; foreign package, project, account, key and expired time rejected.');

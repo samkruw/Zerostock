@@ -1,0 +1,79 @@
+name: ZeroStock offline Android admin proof
+on:
+  push:
+    branches: [test/v6-first-admin-offline-proof]
+    paths:
+      - .github/workflows/v6-android-offline-admin-lab.yml
+      - cloud-build/android-track/**
+      - specs/v6-first-admin-offline-proof/**
+permissions:
+  contents: read
+jobs:
+  android-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Check demo isolation and Java–Node proof interoperability
+        run: |
+          set -eu
+          dir=specs/v6-first-admin-offline-proof
+          node --test "$dir/proof.test.mjs" cloud-build/android-track/admin-offline-lab.test.mjs
+          javac -d "$RUNNER_TEMP" cloud-build/android-track/pilot-native/AdminOfflineLabProof.java "$dir/OfflineLabInterop.java"
+          node "$dir/interop.mjs" "$RUNNER_TEMP"
+      - name: Restore and stage the isolated Android shell
+        run: |
+          set -eu
+          src="$RUNNER_TEMP/zerostock-proof"
+          node cloud-build/restore-source.mjs "$src" 6.0.0-beta.21
+          echo "ZS_SOURCE=$src" >> "$GITHUB_ENV"
+          cd "$src"
+          npm install --no-audit --no-fund
+          npm run web:build
+          node scripts/stage-android.mjs --warehouse-rehearsal
+          node android-track/warehouse-asset-check.mjs rehearsal
+          grep -Fq 'mountAdminOfflineLab' www-android/container-track.js
+          ! grep -Fq 'Gerätenachweis testen' www/index.html
+          node_modules/.bin/cap add android
+          npm run android:configure
+          node android-track/pilot-native/configure.mjs --warehouse-rehearsal
+          node android-track/media-native/configure.mjs android
+          python3 "$GITHUB_WORKSPACE/.github/scripts/protected-preview-network-check.py"
+          node_modules/.bin/cap sync android
+      - name: Compile and inspect the Android lab without uploading an APK
+        working-directory: ${{ env.ZS_SOURCE }}
+        env:
+          ZEROSTOCK_VERSION_NAME: 6.0.0-beta.23
+          ZEROSTOCK_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          set -eu
+          node scripts/configure-release.mjs
+          cd android
+          bash "$GITHUB_WORKSPACE/cloud-build/build-android.sh"
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/proof-package.txt"
+          grep -Fq "package: name='ch.zerogen.zerostock.rehearsal'" "$RUNNER_TEMP/proof-package.txt"
+          if grep -Eq 'android.permission.INTERNET|application-debuggable' "$RUNNER_TEMP/proof-package.txt"; then
+            echo 'The Android lab must be offline and non-debuggable.'
+            exit 1
+          fi
+          python3 - "$apk" <<'PYDEX'
+          import re, sys
+          from zipfile import ZipFile
+          with ZipFile(sys.argv[1]) as apk:
+              dex = b''.join(apk.read(n) for n in apk.namelist() if re.fullmatch(r'classes[0-9]*\.dex', n))
+              js = apk.read('assets/public/container-track.js')
+          assert b'prepareOfflineLabProof' in dex
+          assert b'demo-zerostock-offline-proof' in dex
+          assert b'prepareOfflineLabProof' in js
+          PYDEX

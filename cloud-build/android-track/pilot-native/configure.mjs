@@ -26,6 +26,7 @@ const file=folder+'/MainActivity.java';
 const src=await readFile(file,'utf8');
 if(!src.includes('extends BridgeActivity'))throw Error('BridgeActivity missing.');
 const pluginSource=new URL('./TrackPilotDevicePlugin.java',import.meta.url),pluginTarget=folder+'/TrackPilotDevicePlugin.java';
+await copyFile(new URL('./AdminOfflineLabProof.java',import.meta.url),folder+'/AdminOfflineLabProof.java');
 if(rehearsal){
   const source=(await readFile(pluginSource,'utf8')).replaceAll(pilotId,rehearsalId)
     .replace('zerostock.track.pilot.device.v1','zerostock.track.rehearsal.device.v1')
