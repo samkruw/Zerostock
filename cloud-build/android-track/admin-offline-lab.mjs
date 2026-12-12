@@ -19,11 +19,12 @@ export function labResponse(row){
   return JSON.stringify({publicKey:row.publicKey,signature:row.signature});
 }
 
-export function mountAdminOfflineLab(device,authCard){
+export function mountAdminOfflineLab(device,authCard,runOfflineSelfTest){
   if(!authCard||authCard.querySelector('#adminOfflineLab'))return;
   const el=(tag,value)=>{const n=document.createElement(tag);if(value)n.textContent=value;return n;};
   const panel=el('details');panel.id='adminOfflineLab';
   const note=el('p','Nur Demo. Kein Login und keine echte Freigabe. Daten bleiben auf diesem Gerät, bis du sie selbst zeigst.');
+  const selfTest=el('button','Handytest starten');
   const identityButton=el('button','Test-Gerätekennung anzeigen');
   const challenge=el('textarea');challenge.rows=3;challenge.maxLength=512;challenge.autocomplete='off';challenge.spellcheck=false;
   const challengeLabel=el('label','Testanfrage (JSON)');challengeLabel.append(challenge);
@@ -31,8 +32,10 @@ export function mountAdminOfflineLab(device,authCard){
   const output=el('textarea');output.readOnly=true;output.rows=4;output.hidden=true;
   output.setAttribute('aria-label','Gerätekennung oder Testnachweis');
   const status=el('p');status.setAttribute('role','status');
-  for(const button of [identityButton,prove]){button.type='button';button.className='btn';}
-  panel.append(el('summary','Gerätenachweis testen'),note,identityButton,challengeLabel,prove,status,output);
+  for(const button of [selfTest,identityButton,prove]){button.type='button';button.className='btn';}
+  selfTest.classList.add('primary');
+  const manual=el('details');manual.append(el('summary','Erweiterter Test'),identityButton,challengeLabel,prove);
+  panel.append(el('summary','Gerätenachweis testen'),note,selfTest,manual,status,output);
   authCard.append(panel);
   let generation=0;
   const clear=()=>{generation++;output.value='';output.hidden=true;status.textContent='';};
@@ -40,13 +43,17 @@ export function mountAdminOfflineLab(device,authCard){
   document.addEventListener('visibilitychange',()=>{if(document.hidden){clear();challenge.value='';}});
   const run=async callback=>{
     clear();const token=generation;const current=()=>generation===token&&panel.open&&!document.hidden;
-    identityButton.disabled=prove.disabled=true;
+    selfTest.disabled=identityButton.disabled=prove.disabled=true;
     try{
       const data=await callback(current);
-      if(current()){output.value=data;output.hidden=false;}
+      if(current()){
+        if(data===true)status.textContent='Handytest bestanden: Gerätenachweis gültig, abgelaufene Anfrage abgelehnt.';
+        else{output.value=data;output.hidden=false;}
+      }
     }catch{if(current())status.textContent='Kein Nachweis. Testdaten, Gültigkeit und Geräteschutz prüfen.';}
-    finally{identityButton.disabled=prove.disabled=false;}
+    finally{selfTest.disabled=identityButton.disabled=prove.disabled=false;}
   };
+  selfTest.onclick=()=>run(current=>runOfflineSelfTest(device,current));
   identityButton.onclick=()=>run(async()=> {
     const identity=await device.publicIdentity();
     if(!canonical32(identity?.deviceId))throw Error('Ungültige Gerätekennung.');

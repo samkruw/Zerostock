@@ -27,7 +27,7 @@ jobs:
         run: |
           set -eu
           dir=specs/v6-first-admin-offline-proof
-          node --test "$dir/proof.test.mjs" cloud-build/android-track/admin-offline-lab.test.mjs
+          node --test "$dir/proof.test.mjs" cloud-build/android-track/admin-offline-lab.test.mjs cloud-build/android-track/admin-offline-selftest.test.mjs
           javac -d "$RUNNER_TEMP" cloud-build/android-track/pilot-native/AdminOfflineLabProof.java "$dir/OfflineLabInterop.java"
           node "$dir/interop.mjs" "$RUNNER_TEMP"
       - name: Restore and stage the isolated Android shell
@@ -48,11 +48,30 @@ jobs:
           node android-track/pilot-native/configure.mjs --warehouse-rehearsal
           node android-track/media-native/configure.mjs android
           python3 "$GITHUB_WORKSPACE/.github/scripts/protected-preview-network-check.py"
+          python3 - <<'PYID'
+          from pathlib import Path
+          old = 'ch.zerogen.zerostock.rehearsal'
+          new = old + '.adminlab'
+          base = Path('android/app')
+          files = [
+              base/'build.gradle', base/'src/main/res/values/strings.xml',
+              base/'src/main/java/ch/zerogen/zerostock/TrackPilotDevicePlugin.java',
+              base/'src/main/java/ch/zerogen/zerostock/AdminOfflineLabProof.java',
+          ]
+          for path in files:
+              content = path.read_text()
+              assert old in content and new not in content, path
+              content = content.replace(old, new)
+              if path.name == 'strings.xml':
+                  assert content.count('ZeroStock Vorschau') == 2
+                  content = content.replace('ZeroStock Vorschau', 'ZeroStock Admin-Test')
+              path.write_text(content)
+          PYID
           node_modules/.bin/cap sync android
-      - name: Compile and inspect the Android lab without uploading an APK
+      - name: Compile, sign and inspect the standalone test APK
         working-directory: ${{ env.ZS_SOURCE }}
         env:
-          ZEROSTOCK_VERSION_NAME: 6.0.0-beta.23
+          ZEROSTOCK_VERSION_NAME: 6.0.0-adminlab.1
           ZEROSTOCK_VERSION_CODE: ${{ github.run_number }}
         run: |
           set -eu
@@ -61,13 +80,27 @@ jobs:
           bash "$GITHUB_WORKSPACE/cloud-build/build-android.sh"
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/proof-package.txt"
-          grep -Fq "package: name='ch.zerogen.zerostock.rehearsal'" "$RUNNER_TEMP/proof-package.txt"
+          umask 077
+          key="$RUNNER_TEMP/adminlab-temp.p12"
+          trap 'rm -f "$key"' EXIT
+          export LABPASS="$(openssl rand -hex 24)"
+          keytool -genkeypair -alias adminlab -keyalg RSA -keysize 2048 -validity 3650 \
+            -dname 'CN=ZeroStock Admin Test' -storetype PKCS12 -keystore "$key" -storepass:env LABPASS
+          mkdir -p "$RUNNER_TEMP/adminlab-delivery"
+          signed="$RUNNER_TEMP/adminlab-delivery/ZeroStock-Admin-Test.apk"
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias adminlab --ks-pass env:LABPASS --out "$signed" "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$signed" > "$RUNNER_TEMP/proof-signing.txt"
+          grep -Fxq 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/proof-signing.txt"
+          grep -Fxq 'Number of signers: 1' "$RUNNER_TEMP/proof-signing.txt"
+          "$tools/aapt" dump badging "$signed" > "$RUNNER_TEMP/proof-package.txt"
+          grep -Fq "package: name='ch.zerogen.zerostock.rehearsal.adminlab'" "$RUNNER_TEMP/proof-package.txt"
+          grep -Fq "application-label:'ZeroStock Admin-Test'" "$RUNNER_TEMP/proof-package.txt"
+          grep -Fq "launchable-activity: name='ch.zerogen.zerostock.MainActivity'" "$RUNNER_TEMP/proof-package.txt"
           if grep -Eq 'android.permission.INTERNET|application-debuggable' "$RUNNER_TEMP/proof-package.txt"; then
             echo 'The Android lab must be offline and non-debuggable.'
             exit 1
           fi
-          python3 - "$apk" <<'PYDEX'
+          python3 - "$signed" <<'PYDEX'
           import re, sys
           from zipfile import ZipFile
           with ZipFile(sys.argv[1]) as apk:
@@ -75,5 +108,14 @@ jobs:
               js = apk.read('assets/public/container-track.js')
           assert b'prepareOfflineLabProof' in dex
           assert b'demo-zerostock-offline-proof' in dex
-          assert b'prepareOfflineLabProof' in js
+          assert b'prepareOfflineLabProof' in js and b'Handytest starten' in js
           PYDEX
+          cd "$RUNNER_TEMP/adminlab-delivery"
+          sha256sum ZeroStock-Admin-Test.apk | tee SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep only the signed test APK as a temporary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zerostock-admin-handset-test
+          path: ${{ runner.temp }}/adminlab-delivery/
+          retention-days: 1
+          if-no-files-found: error
