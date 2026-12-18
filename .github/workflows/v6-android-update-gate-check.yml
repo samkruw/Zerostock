@@ -1,0 +1,32 @@
+name: ZeroStock isolated Android update gate
+on:
+  push:
+    branches: [test/v6-android-production-bridge]
+    paths:
+      - .github/workflows/v6-android-update-gate-check.yml
+      - .github/scripts/check-android-update-set.py
+      - specs/v6-android-update-gate/**
+permissions:
+  contents: read
+jobs:
+  verify-update-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify metadata policy and rejection cases
+        run: PYTHONDONTWRITEBYTECODE=1 python3 specs/v6-android-update-gate/gate.test.py
+      - name: Check real published APK, without release signing secrets
+        run: |
+          set -euo pipefail
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          apk="$RUNNER_TEMP/zerostock-v5.3.4.apk"
+          curl -fsSL --max-time 100 https://github.com/samkruw/Zerostock/releases/download/v5.3.4/ZeroStock-v5.3.4.apk -o "$apk"
+          set +e
+          result="$(python3 .github/scripts/check-android-update-set.py --build-tools "$build_tools" --observed-floor 75 "$apk" "$apk" "$apk" 2>&1)"
+          rc="$?"
+          set -e
+          test "$rc" = 1
+          printf '%s\n' "$result" | grep -Fx 'Update blockiert: Kandidat: Buildnummer muss höher als 75 sein.'
