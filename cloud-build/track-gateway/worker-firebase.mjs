@@ -6,7 +6,8 @@ import {productionServerConfiguration} from './production-target.mjs';
 
 const oauthURL='https://oauth2.googleapis.com/token';
 const googleKeys='https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
-const scopes=['https://www.googleapis.com/auth/firebase.database','https://www.googleapis.com/auth/userinfo.email','https://www.googleapis.com/auth/identitytoolkit'].join(' ');
+const identityScope='https://www.googleapis.com/auth/identitytoolkit';
+const scopes=['https://www.googleapis.com/auth/firebase.database','https://www.googleapis.com/auth/userinfo.email',identityScope].join(' ');
 const enc=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
 const maxState=1024*1024;
 
@@ -70,11 +71,13 @@ export function createWorkerFirebase(env,{request=fetch,now=Date.now,production=
     }
     return response;
   };
-  let token,keySet,keysUntil=0;
-  async function accessToken(){
+  const scopedTokens=new Map();
+  let keySet,keysUntil=0;
+  async function accessToken(scope=scopes){
+    const token=scopedTokens.get(scope);
     const t=Math.floor(now()/1000);
     if(token&&token.until>t+60)return token.value;
-    const assertion=enc({alg:'RS256',typ:'JWT'})+'.'+enc({iss:acct.client_email,scope:scopes,aud:oauthURL,iat:t,exp:t+3600});
+    const assertion=enc({alg:'RS256',typ:'JWT'})+'.'+enc({iss:acct.client_email,scope,aud:oauthURL,iat:t,exp:t+3600});
     const signature=sign('RSA-SHA256',Buffer.from(assertion),privateKey).toString('base64url');
     const res=await http(oauthURL,{method:'POST',body:new URLSearchParams({
       grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion:assertion+'.'+signature
@@ -82,8 +85,8 @@ export function createWorkerFirebase(env,{request=fetch,now=Date.now,production=
     if(!res.ok)fail(503,'Firebase access unavailable');
     const reply=await boundedJson(res,32768);
     if(typeof reply.access_token!=='string'||!Number.isFinite(reply.expires_in)||reply.expires_in<=60)fail(503,'Firebase access unavailable');
-    token={value:reply.access_token,until:t+Math.min(3600,reply.expires_in)};
-    return token.value;
+    scopedTokens.set(scope,{value:reply.access_token,until:t+Math.min(3600,reply.expires_in)});
+    return reply.access_token;
   }
 
   async function firebaseKey(kid){
@@ -99,7 +102,8 @@ export function createWorkerFirebase(env,{request=fetch,now=Date.now,production=
     return keySet.get(kid);
   }
 
-  async function verifyIdToken(value){
+  async function verifyFirebaseSession(value,adminUid){
+    if(typeof value!=='string'||value.length>16384)fail(401,'Invalid Firebase ID token');
     const parts=value.split('.');
     let header,payload,authTime,uid;
     try{
@@ -113,20 +117,38 @@ export function createWorkerFirebase(env,{request=fetch,now=Date.now,production=
          !Number.isInteger(payload.iat)||payload.iat>t+5||!Number.isInteger(authTime)||authTime<1||authTime>t+5)
         throw Error();
       uid=validId(payload.sub);
+      if(adminUid!==undefined&&(!production||uid!==adminUid||payload.email_verified!==true||
+        typeof payload.email!=='string'||!payload.email.length||payload.email.length>254||
+        payload.firebase?.sign_in_provider!=='password'||authTime>t||payload.iat>t||
+        authTime>payload.iat||payload.iat>=payload.exp||t-authTime>300))throw Error();
     }catch{fail(401,'Invalid Firebase ID token');}
     const key=await firebaseKey(header.kid);
     if(!key||!verify('RSA-SHA256',Buffer.from(parts[0]+'.'+parts[1]),key,Buffer.from(parts[2],'base64url')))
       fail(401,'Invalid Firebase ID token');
     const res=await http('https://identitytoolkit.googleapis.com/v1/projects/'+projectId+'/accounts:lookup',{
-      method:'POST',headers:{'Authorization':'Bearer '+await accessToken(),'Content-Type':'application/json'},body:JSON.stringify({localId:[uid]})
+      method:'POST',headers:{'Authorization':'Bearer '+await accessToken(adminUid===undefined?scopes:identityScope),'Content-Type':'application/json'},body:JSON.stringify({localId:[uid]})
     });
     if(!res.ok)fail(503,'Account status unavailable');
     const entry=(await boundedJson(res,128*1024)).users?.find(u=>u.localId===uid);
     const validSince=Number(entry?.validSince);
     if(!entry||entry.disabled===true||!Number.isInteger(validSince)||validSince<0||authTime<validSince)
       fail(401,'Invalid Firebase account');
+    if(adminUid!==undefined){
+      const checkedAt=Math.floor(now()/1000);
+      if((entry.disabled!==undefined&&entry.disabled!==false)||entry.emailVerified!==true||
+         entry.email!==payload.email||!['string','number'].includes(typeof entry.validSince)||
+         !/^\d+$/.test(String(entry.validSince))||payload.exp<=checkedAt||checkedAt-authTime>300||authTime>checkedAt)
+        fail(401,'Invalid Firebase account');
+      return {project:projectId,uid,disabled:false,emailVerified:true};
+    }
     return {uid};
   }
+
+  const verifyIdToken=value=>verifyFirebaseSession(value);
+  const verifyProductionAdminSession=(value,expectedUid)=>{
+    if(!production||typeof expectedUid!=='string'||!expectedUid)fail(401,'Invalid Firebase account');
+    return verifyFirebaseSession(value,expectedUid);
+  };
 
   async function rtdb(path,{method='GET',headers={},body,exportFormat=false}={}){
     const requestHeaders=new Headers(headers);
@@ -134,7 +156,7 @@ export function createWorkerFirebase(env,{request=fetch,now=Date.now,production=
     return http(databaseURL+path+'.json'+(exportFormat?'?format=export':''),{method,headers:requestHeaders,body});
   }
 
-  return {projectId,verifyIdToken,readProfile:async uid=>{
+  return {projectId,verifyIdToken,...(production?{verifyProductionAdminSession}:{}),readProfile:async uid=>{
     const res=await rtdb('users/'+encodeURIComponent(validId(uid)));
     if(!res.ok)fail(503,'Profile unavailable');
     const profile=await boundedJson(res,32768);

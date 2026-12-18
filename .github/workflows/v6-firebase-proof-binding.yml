@@ -1,0 +1,24 @@
+name: ZeroStock Firebase proof binding
+on:
+  push:
+    branches: [test/v6-firebase-proof-binding]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check isolated account and device binding
+        run: >
+          node --test
+          specs/v6-firebase-proof-binding/binding.test.mjs
+          specs/v6-production-admin-proof/proof.test.mjs
+          specs/v6-first-admin-offline-proof/{proof,operator-dry-run}.test.mjs
+          cloud-build/track-gateway/{worker,worker.production}.test.mjs
