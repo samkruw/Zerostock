@@ -53,7 +53,10 @@ class UpdateGateTests(unittest.TestCase):
         prefix = "Signer #1 certificate SHA-256 digest: " + gate.SIGNER
         schemes = "\nVerified using v2 scheme (APK Signature Scheme v2): true\nVerified using v3 scheme (APK Signature Scheme v3): true"
         self.assertEqual(gate.get_signer(prefix + "\nNumber of signers: 1" + schemes), gate.SIGNER)
-        for report in (prefix + schemes, prefix + "\nNumber of signers: 2" + schemes,
+        self.assertEqual(gate.get_signer(prefix.replace("Signer #1", "V3 Signer") + "\nNumber of signers: 1" + schemes), gate.SIGNER)
+        combined = prefix + "\n" + prefix.replace("Signer #1", "V2 Signer")
+        self.assertEqual(gate.get_signer(combined + "\nNumber of signers: 1" + schemes), gate.SIGNER)
+        for report in (combined.replace(gate.SIGNER, "0"*64, 1) + "\nNumber of signers: 1" + schemes, prefix + schemes, prefix + "\nNumber of signers: 2" + schemes,
                        prefix + "\nNumber of signers: 1", prefix + "\n" + prefix + "\nNumber of signers: 1" + schemes):
             with self.assertRaises(ValueError):
                 gate.get_signer(report)

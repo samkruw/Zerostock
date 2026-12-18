@@ -21,7 +21,10 @@ jobs:
       - name: Check real published APK, without release signing secrets
         run: |
           set -euo pipefail
-          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          build_tools="$ANDROID_HOME/build-tools/35.0.1"
+          if [[ ! -x "$build_tools/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.1"
+          fi
           apk="$RUNNER_TEMP/zerostock-v5.3.4.apk"
           curl -fsSL --max-time 100 https://github.com/samkruw/Zerostock/releases/download/v5.3.4/ZeroStock-v5.3.4.apk -o "$apk"
           set +e
@@ -29,4 +32,5 @@ jobs:
           rc="$?"
           set -e
           test "$rc" = 1
-          printf '%s\n' "$result" | grep -Fx 'Update blockiert: Kandidat: Buildnummer muss höher als 75 sein.'
+          printf '%s\n' "$result"
+          grep -Fx 'Update blockiert: Kandidat: Buildnummer muss höher als 75 sein.' <<< "$result"

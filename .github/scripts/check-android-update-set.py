@@ -25,10 +25,14 @@ def get_signer(signature):
     for version in (2, 3):
         if f"Verified using v{version} scheme (APK Signature Scheme v{version}): true" not in lines:
             raise ValueError(f"APK-Signaturschema v{version} fehlt oder ist ungültig.")
-    digests = re.findall(r"^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})$", signature, re.MULTILINE)
-    if len(digests) != 1:
+    # Recent apksigner releases may label certificates per signature scheme.
+    rows = re.findall(r"^(Signer #1|V[0-9.]+ Signer) certificate SHA-256 digest: ([0-9a-f]{64})$",
+                      signature, re.MULTILINE)
+    labels = {label for label, digest in rows}
+    digests = {digest for label, digest in rows}
+    if len(digests) != 1 or len(labels) != len(rows):
         raise ValueError("APK-Zertifikat konnte nicht eindeutig ermittelt werden.")
-    return digests[0]
+    return next(iter(digests))
 
 
 def inspect(tools, apk):
