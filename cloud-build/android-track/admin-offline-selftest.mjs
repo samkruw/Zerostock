@@ -1,4 +1,5 @@
 import {labRequest,labResponse} from './admin-offline-lab.mjs';
+import {proofSession} from './proof-session.mjs';
 
 const encode=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
 function decode(text){
@@ -45,8 +46,39 @@ export async function runOfflineSelfTest(device,isCurrent=()=>true){
   const request=JSON.stringify({project:'demo-zerostock-offline-proof',uid:'demo-admin',
     deviceId,nonce:encode(crypto.getRandomValues(new Uint8Array(32))),issuedAt:now,expiresAt});
   labRequest(request,deviceId,now);
-  const proof=await device.prepareOfflineLabProof({request});
-  if(!isCurrent()||!await verify(request,deviceId,proof,Date.now())||await verify(request,deviceId,proof,expiresAt))
+  const row=JSON.parse(request);
+  const user={uid:row.uid,emailVerified:true};
+  const auth={currentUser:user,app:{options:{projectId:row.project}}};
+  let epoch=1;
+  const makeGuard=()=>proofSession({getAuth:()=>auth,getEpoch:()=>epoch,project:row.project,uid:row.uid,
+    valid:()=>isCurrent()&&Date.now()<expiresAt});
+  const original=makeGuard();
+  const proof=await original.within(()=>device.prepareOfflineLabProof({request}));
+  if(!await original.within(()=>verify(request,deviceId,proof,Date.now()))||
+     await verify(request,deviceId,proof,expiresAt))
     throw Error('Testnachweis nicht bestätigt.');
+
+  // Reuse the demonstrably valid proof, then change the session before its result.
+  // These are in-memory demo users, never Firebase accounts.
+  async function mustRefuse(change){
+    let entered=false,wouldVerify=false;
+    const guard=makeGuard();
+    try{
+      await guard.within(async()=>{
+        entered=true;
+        wouldVerify=await verify(request,deviceId,proof,Date.now());
+        change();
+        return wouldVerify;
+      });
+    }catch{
+      if(entered&&wouldVerify&&isCurrent()&&Date.now()<expiresAt)return;
+      throw Error('Sitzungswechsel konnte nicht getestet werden.');
+    }
+    throw Error('Alte Sitzung wurde nicht abgelehnt.');
+  }
+  await mustRefuse(()=>{auth.currentUser={uid:'demo-employee',emailVerified:true};});
+  auth.currentUser=user;
+  await mustRefuse(()=>{epoch++;});
+  if(!isCurrent())throw Error('Test beendet.');
   return true;
 }

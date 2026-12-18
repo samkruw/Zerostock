@@ -3,24 +3,24 @@
 // or a WebView page as that transport; do not install this in the PWA.
 import {adminProofPackage,adminProofProject,prepareProductionAdminProof,validProductionChallenge} from './production-admin-proof.mjs';
 
+import {proofSession} from './proof-session.mjs';
+
 export async function runFirebaseBoundDeviceProof({challenge,getAuth,getEpoch,native,verifyOnline,now=Date.now}){
   const blocked=()=>Error('Gerätenachweis konnte nicht bestätigt werden.');
   try{
     if(!validProductionChallenge(challenge,now()))throw blocked();
     const request=Object.freeze({...challenge});
-    const auth=getAuth(),user=auth?.currentUser,epoch=getEpoch();
-    const current=()=>Boolean(user&&getAuth()===auth&&auth.currentUser===user&&
-      auth.app?.options?.projectId===adminProofProject&&user.uid===request.uid&&user.emailVerified===true&&
-      Number.isSafeInteger(epoch)&&epoch>=0&&getEpoch()===epoch&&validProductionChallenge(request,now()));
+    const {user,epoch,current,within}=proofSession({getAuth,getEpoch,project:adminProofProject,uid:request.uid,
+      valid:()=>validProductionChallenge(request,now())});
     if(!current())throw blocked();
     const proof=await prepareProductionAdminProof({
       config:{project:adminProofProject,appPackage:adminProofPackage},native,challenge:request,clock:now,
       getSession:()=>current()?{project:adminProofProject,uid:user.uid,emailVerified:true,epoch}:null
     });
     if(!current())throw blocked();
-    const token=await user.getIdToken(true);
+    const token=await within(()=>user.getIdToken(true));
     if(!current()||typeof token!=='string'||!token||token.length>16384)throw blocked();
-    const accepted=await verifyOnline({idToken:token,proof});
+    const accepted=await within(()=>verifyOnline({idToken:token,proof}));
     if(!current()||accepted!==true)throw blocked();
     return true;
   }catch{throw blocked();}

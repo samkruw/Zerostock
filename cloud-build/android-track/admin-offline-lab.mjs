@@ -47,7 +47,7 @@ export function mountAdminOfflineLab(device,authCard,runOfflineSelfTest){
     try{
       const data=await callback(current);
       if(current()){
-        if(data===true)status.textContent='Handytest bestanden: Gerätenachweis gültig, abgelaufene Anfrage abgelehnt.';
+        if(data===true)status.textContent='Handytest bestanden: Signatur gültig. Konto- und Sitzungswechsel sowie Ablauf erkannt.';
         else{output.value=data;output.hidden=false;}
       }
     }catch{if(current())status.textContent='Kein Nachweis. Testdaten, Gültigkeit und Geräteschutz prüfen.';}
