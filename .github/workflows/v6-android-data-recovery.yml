@@ -1,0 +1,48 @@
+name: ZeroStock V6 local data recovery rehearsal
+on:
+  push:
+    branches: [test/v6-android-data-recovery]
+    paths:
+      - .github/workflows/v6-android-data-recovery.yml
+      - specs/v6-android-data-recovery/**
+      - cloud-build/android-track/**
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '44f5e389c973ffc5787baace4a0c386026083643'
+          path: baseline-v5
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '5a9aba0521207e731dead73ce52a41ce6982222b'
+          path: baseline-v6
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify V5 boundary and V6 local export after update and recovery
+        run: |
+          set -euo pipefail
+          node baseline-v5/cloud-build/restore-source.mjs "$RUNNER_TEMP/zerostock-v5" 5.3.4
+          export ZS_V5_SRC="$RUNNER_TEMP/zerostock-v5"
+          export ZS_BASELINE_TRACK="$GITHUB_WORKSPACE/baseline-v6/cloud-build/android-track"
+          node --experimental-sqlite --test specs/v6-android-data-recovery/recovery.test.mjs
+      - name: Run Container Track and Firebase-binding regression tests
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/zerostock-regressions"
+          node cloud-build/restore-source.mjs "$candidate" 6.0.0-beta.21
+          cd "$candidate"
+          npm install --no-audit --no-fund
+          node --experimental-sqlite --test android-track/*.test.mjs
+          cd "$GITHUB_WORKSPACE"
+          node --test specs/v6-firebase-proof-binding/binding.test.mjs
