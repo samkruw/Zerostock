@@ -1,0 +1,129 @@
+name: ZeroStock native V6 data recovery
+
+on:
+  push:
+    branches: [test/v6-native-data-recovery]
+    paths:
+      - .github/workflows/v6-native-data-recovery.yml
+      - specs/v6-android-data-recovery/**
+
+permissions:
+  contents: read
+
+jobs:
+  native-v6-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 5a9aba0521207e731dead73ce52a41ce6982222b
+          path: pinned-beta21
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Prepare an isolated emulator
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          cmd="$ANDROID_HOME/cmdline-tools/latest/bin"
+          if [[ ! -x "$cmd/sdkmanager" ]]; then
+            manager="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)"
+            test -n "$manager"
+            cmd="$(dirname "$manager")"
+          fi
+          image='system-images;android-35;default;x86_64'
+          "$cmd/sdkmanager" --sdk_root="$ANDROID_HOME" --install emulator platform-tools "$image"
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          unset ANDROID_SDK_HOME
+          export ANDROID_USER_HOME="$RUNNER_TEMP/zerostock-android-home"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$cmd/avdmanager" create avd --name zerostock_upgrade --package "$image" \
+            --path "$ANDROID_AVD_HOME/zerostock_upgrade.avd" --force
+          test -s "$ANDROID_AVD_HOME/zerostock_upgrade.ini"
+          test -s "$ANDROID_AVD_HOME/zerostock_upgrade.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx zerostock_upgrade
+          printf '%s\n' "$ANDROID_HOME/emulator" "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          printf '%s\n' "ANDROID_USER_HOME=$ANDROID_USER_HOME" "ANDROID_EMULATOR_HOME=$ANDROID_EMULATOR_HOME" \
+            "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+
+      - name: Build three isolated APKs with native SQLite and file handling
+        run: |
+          set -euo pipefail
+          stage="$GITHUB_WORKSPACE/specs/v6-android-data-recovery/stage-native-proof.mjs"
+          for variant in pinned candidate; do
+            builder="$GITHUB_WORKSPACE"
+            if [[ $variant == pinned ]]; then builder="$GITHUB_WORKSPACE/pinned-beta21"; fi
+            src="$RUNNER_TEMP/zs-native-$variant"
+            node "$builder/cloud-build/restore-source.mjs" "$src" 6.0.0-beta.21
+            cd "$src"
+            npm install --no-audit --no-fund
+            npm run web:build
+            node scripts/stage-android.mjs --warehouse-rehearsal
+            node android-track/warehouse-asset-check.mjs rehearsal
+            node_modules/.bin/cap add android
+            npm run android:configure
+            node android-track/pilot-native/configure.mjs --warehouse-rehearsal
+            node android-track/media-native/configure.mjs android
+            python3 "$GITHUB_WORKSPACE/.github/scripts/protected-preview-network-check.py"
+            phases=(candidate)
+            if [[ $variant == pinned ]]; then phases=(baseline recovery); fi
+            for phase in "${phases[@]}"; do
+              case "$phase" in baseline) code=76;; candidate) code=77;; recovery) code=78;; esac
+              node "$stage" "$phase"
+              node_modules/.bin/cap sync android
+              ZEROSTOCK_VERSION_NAME="6.0.0-native.$code" ZEROSTOCK_VERSION_CODE="$code" node scripts/configure-release.mjs
+              (cd android && bash "$builder/cloud-build/build-android.sh")
+              cp android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/zerostock-$phase-unsigned.apk"
+            done
+          done
+
+      - name: Sign all builds with one disposable key and verify offline isolation
+        run: |
+          set -euo pipefail
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          key="$RUNNER_TEMP/zerostock-upgrade-key.p12"
+          umask 077
+          trap 'rm -f "$key"' EXIT
+          export REHEARSAL_PASS="$(openssl rand -hex 24)"
+          keytool -genkeypair -alias rehearsal -keyalg RSA -keysize 2048 -validity 1 \
+            -dname 'CN=ZeroStock disposable offline update check' -storetype PKCS12 \
+            -keystore "$key" -storepass:env REHEARSAL_PASS
+          for label in baseline candidate recovery; do
+            apk="$RUNNER_TEMP/zerostock-$label.apk"
+            unsigned="$RUNNER_TEMP/zerostock-$label-unsigned.apk"
+            "$tools/apksigner" sign --ks "$key" --ks-key-alias rehearsal --ks-pass env:REHEARSAL_PASS \
+              --out "$apk" "$unsigned"
+            "$tools/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/$label.signature"
+            grep -Fxq 'Number of signers: 1' "$RUNNER_TEMP/$label.signature"
+            sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: ([[:xdigit:]]{64})$/\2/p' \
+              "$RUNNER_TEMP/$label.signature" | sort -u > "$RUNNER_TEMP/$label.cert"
+            test "$(wc -l < "$RUNNER_TEMP/$label.cert")" = 1
+            case "$label" in baseline) ver=76;; candidate) ver=77;; recovery) ver=78;; esac
+            "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/$label.badging"
+            grep -Fq "package: name='ch.zerogen.zerostock.rehearsal' versionCode='$ver' versionName='6.0.0-native.$ver'" "$RUNNER_TEMP/$label.badging"
+            grep -Fq "launchable-activity: name='ch.zerogen.zerostock.MainActivity'" "$RUNNER_TEMP/$label.badging"
+            if grep -Eq 'android.permission.INTERNET|application-debuggable' "$RUNNER_TEMP/$label.badging"; then exit 1; fi
+          done
+          cmp "$RUNNER_TEMP/baseline.cert" "$RUNNER_TEMP/candidate.cert"
+          cmp "$RUNNER_TEMP/baseline.cert" "$RUNNER_TEMP/recovery.cert"
+
+      - name: Install and read native recovery evidence
+        run: |
+          bash specs/v6-android-data-recovery/rehearse-native.sh
+
+      - name: Remove temporary APKs without publishing
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/zerostock-{baseline,candidate,recovery}{,-unsigned}.apk
