@@ -31,6 +31,47 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Preflight common offline shell and both pinned data module sets
+        run: |
+          set -euo pipefail
+          stage="$GITHUB_WORKSPACE/specs/v6-android-data-recovery/stage-native-proof.mjs"
+          src="$RUNNER_TEMP/zs-native"
+          node cloud-build/restore-source.mjs "$src" 6.0.0-beta.21
+          cd "$src"
+          npm install --no-audit --no-fund
+          npm run web:build
+          node scripts/stage-android.mjs --warehouse-rehearsal
+          node android-track/warehouse-asset-check.mjs rehearsal
+          # The older pilot's data implementation is used verbatim; its
+          # historical pilot-only packager is deliberately NOT used.
+          cp -a "$GITHUB_WORKSPACE/pinned-beta21/cloud-build/android-track" pinned-track
+          diff -qr "$GITHUB_WORKSPACE/pinned-beta21/cloud-build/android-track" pinned-track
+          for phase in baseline candidate recovery; do
+            node "$stage" "$phase"
+            node --check www-android/native-proof.js
+            cp www-android/native-proof.js "$RUNNER_TEMP/proof-$phase.js"
+          done
+          sha256sum "$RUNNER_TEMP"/proof-{baseline,candidate,recovery}.js
+
+      - name: Build three isolated APKs with native SQLite and file handling
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/zs-native"
+          node_modules/.bin/cap add android
+          npm run android:configure
+          node android-track/pilot-native/configure.mjs --warehouse-rehearsal
+          node android-track/media-native/configure.mjs android
+          python3 "$GITHUB_WORKSPACE/.github/scripts/protected-preview-network-check.py"
+          for phase in baseline candidate recovery; do
+            case "$phase" in baseline) code=76;; candidate) code=77;; recovery) code=78;; esac
+            cp "$RUNNER_TEMP/proof-$phase.js" www-android/native-proof.js
+            node_modules/.bin/cap sync android
+            cmp "$RUNNER_TEMP/proof-$phase.js" android/app/src/main/assets/public/native-proof.js
+            ZEROSTOCK_VERSION_NAME="6.0.0-native.$code" ZEROSTOCK_VERSION_CODE="$code" node scripts/configure-release.mjs
+            (cd android && bash "$GITHUB_WORKSPACE/cloud-build/build-android.sh")
+            cp android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/zerostock-$phase-unsigned.apk"
+          done
+
       - name: Prepare an isolated emulator
         run: |
           set -euo pipefail
@@ -58,37 +99,6 @@ jobs:
           printf '%s\n' "$ANDROID_HOME/emulator" "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           printf '%s\n' "ANDROID_USER_HOME=$ANDROID_USER_HOME" "ANDROID_EMULATOR_HOME=$ANDROID_EMULATOR_HOME" \
             "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-
-      - name: Build three isolated APKs with native SQLite and file handling
-        run: |
-          set -euo pipefail
-          stage="$GITHUB_WORKSPACE/specs/v6-android-data-recovery/stage-native-proof.mjs"
-          for variant in pinned candidate; do
-            builder="$GITHUB_WORKSPACE"
-            if [[ $variant == pinned ]]; then builder="$GITHUB_WORKSPACE/pinned-beta21"; fi
-            src="$RUNNER_TEMP/zs-native-$variant"
-            node "$builder/cloud-build/restore-source.mjs" "$src" 6.0.0-beta.21
-            cd "$src"
-            npm install --no-audit --no-fund
-            npm run web:build
-            node scripts/stage-android.mjs --warehouse-rehearsal
-            node android-track/warehouse-asset-check.mjs rehearsal
-            node_modules/.bin/cap add android
-            npm run android:configure
-            node android-track/pilot-native/configure.mjs --warehouse-rehearsal
-            node android-track/media-native/configure.mjs android
-            python3 "$GITHUB_WORKSPACE/.github/scripts/protected-preview-network-check.py"
-            phases=(candidate)
-            if [[ $variant == pinned ]]; then phases=(baseline recovery); fi
-            for phase in "${phases[@]}"; do
-              case "$phase" in baseline) code=76;; candidate) code=77;; recovery) code=78;; esac
-              node "$stage" "$phase"
-              node_modules/.bin/cap sync android
-              ZEROSTOCK_VERSION_NAME="6.0.0-native.$code" ZEROSTOCK_VERSION_CODE="$code" node scripts/configure-release.mjs
-              (cd android && bash "$builder/cloud-build/build-android.sh")
-              cp android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/zerostock-$phase-unsigned.apk"
-            done
-          done
 
       - name: Sign all builds with one disposable key and verify offline isolation
         run: |
