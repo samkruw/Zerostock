@@ -1,0 +1,69 @@
+name: ZeroStock V6 full unsigned native build check
+on:
+  push:
+    branches: [test/v6-browser-production-candidate]
+    paths:
+      - .github/workflows/v6-production-unsigned-check.yml
+      - cloud-build/android-track/stage-production-unsigned-check.mjs
+      - cloud-build/android-track/pilot-native/configure-production-unsigned-check.mjs
+      - cloud-build/android-track/production-unsigned-check.test.mjs
+permissions:
+  contents: read
+jobs:
+  unsigned-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build complete non-distributable Android candidate
+        env:
+          ZEROSTOCK_UNSIGNED_CHECK: '1'
+          ZEROSTOCK_VERSION_NAME: 6.0.0-candidate.80
+          ZEROSTOCK_VERSION_CODE: '80'
+        run: |
+          set -eu
+          node --test cloud-build/android-track/production-unsigned-check.test.mjs
+          src="$RUNNER_TEMP/zerostock-full-unsigned"
+          out="$RUNNER_TEMP/zerostock-full-fake-source"
+          node cloud-build/restore-source.mjs "$src" 6.0.0-beta.21
+          cd "$src"
+          npm install --no-audit --no-fund
+          npm run web:build
+          node android-track/stage-production-unsigned-check.mjs "$out"
+          node_modules/.bin/cap add android
+          npm run android:configure
+          node android-track/pilot-native/configure-production-unsigned-check.mjs
+          node android-track/media-native/configure.mjs android
+          npm run assets:android
+          node_modules/.bin/cap sync android
+          node scripts/configure-release.mjs
+          cmp "$out/container-track.js" android/app/src/main/assets/public/container-track.js
+          grep -Fq 'registerPlugin(TrackProductionDevicePlugin.class)' android/app/src/main/java/ch/zerogen/zerostock/MainActivity.java
+          ! grep -Fq 'registerPlugin(TrackPilotDevicePlugin.class)' android/app/src/main/java/ch/zerogen/zerostock/MainActivity.java
+          cd android
+          bash "$GITHUB_WORKSPACE/cloud-build/build-android.sh"
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/unsigned.badging"
+          grep -Fq "package: name='ch.zerogen.zerostock' versionCode='80' versionName='6.0.0-candidate.80'" "$RUNNER_TEMP/unsigned.badging"
+          grep -Fq "launchable-activity: name='ch.zerogen.zerostock.MainActivity'" "$RUNNER_TEMP/unsigned.badging"
+          if grep -Eq 'android.permission.INTERNET|application-debuggable' "$RUNNER_TEMP/unsigned.badging"; then exit 1; fi
+          if "$tools/apksigner" verify "$apk" > "$RUNNER_TEMP/unsigned.signature" 2>&1; then
+            echo 'Unexpected signature in unsigned candidate'; exit 1
+          fi
+          unzip -t "$apk" >/dev/null
+          unzip -p "$apk" assets/public/SOURCE-ONLY.txt | grep -Fq 'Fake Firebase config'
+          unzip -p "$apk" assets/public/container-track.js > "$RUNNER_TEMP/packaged-host.js"
+          cmp "$out/container-track.js" "$RUNNER_TEMP/packaged-host.js"
+          find app/build -path '*/TrackProductionDevicePlugin.class' -print -quit | grep -Fq TrackProductionDevicePlugin.class
+          echo 'Complete Android release binary compiled; exact package and candidate version, fake Firebase config, no INTERNET, no signing, no installation or upload.'

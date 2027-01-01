@@ -135,7 +135,7 @@ try:
         admin("approve", {"requestId": pending["requestId"]})
         expect(page.locator("#customerPanel")).to_be_visible(timeout=10000)
         expect(page.locator("#customerResult")).to_contain_text("Verfügbar: 3 Packings")
-        page.get_by_label("Anzahl", exact=True).fill("4")
+        page.locator("#customerPanel").get_by_label("Anzahl", exact=True).fill("4")
         expect(page.locator("#customerResult")).to_contain_text("Auftrag nicht möglich")
         expect(page.locator("#warehousePanel")).to_be_hidden()
         assert not customer_routes, customer_routes
