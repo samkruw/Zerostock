@@ -70,6 +70,11 @@ test('same-origin enrolled browser shares the Android warehouse and cannot admin
   assert.equal((await f.book(staff,movement)).status,'booked');
   assert.equal((await f.book(staff,movement)).status,'duplicate');
   assert.equal((await f.book(admin,JSON.stringify({type:'snapshot'}))).cartons[0].stock,1);
+  const full=await f.book(staff,JSON.stringify({type:'snapshot'}));
+  assert.equal(full.cartons[0].stock,1);assert.equal(Object.values(full.cartons[0].containerUnits)[0].number,'0401');
+  assert.equal(full.movements.length,1);assert.ok(Array.isArray(full.instructions));
+  assert.equal((await f.prepare(staff,JSON.stringify({type:'article',mode:'create',articleId:'other'}))).status,400);
+
   const body=JSON.stringify({type:'out',articleId:'T',operationId:randomUUID(),qty:1,serialNumbers:['0401']});
   const c=await f.prepare(staff,body);assert.equal(c.status,200);const issued=await c.json();
   assert.equal((await f.approval(admin,'revoke',{id:deviceEnrollmentKey(staff.uid,staff.deviceId)})).status,200);
@@ -89,6 +94,7 @@ test('browser customers get only approved aggregate planning under both producti
  assert.deepEqual(await (await f.approval(c,'status')).json(),{status:'approved',role:'customer'});
  const projected=await (await plan()).json();assert.deepEqual(projected.instructions,[]);assert.match(projected.warehouseVersion,/^[a-f0-9-]{36}$/);
  assert.equal((await f.prepare(c,'{"type":"list"}')).status,403);
+ assert.equal((await f.prepare(c,'{"type":"snapshot"}')).status,403);
  assert.equal((await f.approval(c,'list')).status,403);
  assert.equal((await f.approval(c,'customer.plan',{},origin,{...f.enabled,ZS_BROWSER_ACCESS:'locked'})).status,403);
  assert.equal((await f.approval(a,'revoke',{id:deviceEnrollmentKey(c.uid,c.deviceId)})).status,200);

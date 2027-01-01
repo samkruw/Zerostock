@@ -1,0 +1,32 @@
+/* ZeroStock workspace.css supplies original brand, colors, type and components.
+   These are narrow browser-shell layout adapters, not a new design system. */
+.webAccount{position:fixed;z-index:420;top:14px;right:16px}
+.webApproval{padding:12px 22px;display:flex;justify-content:center;align-items:center;gap:14px;flex-wrap:wrap}
+.webCustomer{max-width:760px;margin:80px auto 12px}
+.webGap{margin-top:18px}.webCards{display:grid}.webGrid{align-items:start}
+#warehousePanel main{padding-top:66px}
+#webVideo{display:block;width:min(100%,550px);max-height:40vh;background:#102d29;border-radius:12px;margin-top:12px}
+.webListRow{padding:10px 0;display:flex;gap:12px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
+.webListRow:last-child{border-bottom:0}.webListRow small{display:block}.webListRow code{font-size:13px}
+.device-approval-content strong{display:block;font-size:1.35rem;font-weight:700;margin:12px 0}
+#device .btn{margin:6px 4px 0 0}
+#webConnection{min-height:20px;margin:0 0 12px}
+@media(max-width:980px){
+ #warehousePanel.app{display:flex;flex-direction:column}
+ #warehousePanel aside{position:relative;display:flex;height:auto;padding:14px 12px;gap:10px;overflow:visible}
+ #warehousePanel aside .brand{border:0;padding:0}
+ #warehousePanel #nav{display:flex;overflow-x:auto;gap:3px}
+ #warehousePanel #nav button{min-width:max-content;margin:0;padding:8px 12px}
+ #warehousePanel .sidefoot{display:none}
+ #warehousePanel main{padding:18px 14px 34px}
+ .webGrid{grid-template-columns:1fr}.webCards{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .webAccount{top:8px;right:8px}.webCustomer{margin:65px 14px 12px}
+}
+
+.webLabel{width:min(94vw,420px);border:1px solid var(--line);border-radius:var(--radius);padding:0;color:var(--txt)}
+.webLabel::backdrop{background:#102d29aa}#webLabelQR{display:grid;place-items:center;margin:16px auto;background:white;padding:12px;width:max-content}#webLabelCode{overflow-wrap:anywhere}
+@media print{
+ body:has(#webLabelDialog[open]) #approved,body:has(#webLabelDialog[open]) #session,body:has(#webLabelDialog[open]) #authScreen{display:none!important}
+ body:has(#webLabelDialog[open]) #webLabelDialog{position:static;display:block!important;max-width:100%;width:100%;box-shadow:none;border:0;margin:0}
+ #webLabelDialog button{display:none!important}
+}

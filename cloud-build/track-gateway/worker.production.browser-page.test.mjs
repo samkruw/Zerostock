@@ -21,7 +21,7 @@ test('candidate page serves only a production-bound UI and an allowlist of publi
   assert.equal(page.status,200);
   assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
   assert.equal(page.headers.get('cache-control'),'no-store');
-  const html=await page.text();assert.match(html,/\/browser\/browser-production\.mjs/);
+  const html=await page.text();assert.match(html,/\/browser\/browser-production\.mjs/);assert.match(html,/webStockRows/);assert.match(html,/webJournalRows/);assert.match(html,/manifest.webmanifest/);
   assert.doesNotMatch(html,/TEST-400|Browser-Pilot|warehouse-staging/);
   const config=await fetchPage(worker,'/browser/config.json',{...enabled,TRACK_FIREBASE_SERVICE_ACCOUNT_JSON:'must-not-be-exposed'});
   assert.deepEqual(await config.json(),{projectId:project,apiKey:key});
@@ -30,6 +30,9 @@ test('candidate page serves only a production-bound UI and an allowlist of publi
   assert.match(js,/\/browser-warehouse/);assert.doesNotMatch(js,/\/browser-stock|warehouse-staging\.zerostock|\/browser-pilot\/config/);
   for(const asset of ['browser-approval-client.mjs','browser-identity.mjs','browser-stock-client.mjs','browser-warehouse-staging.mjs','approval-client.mjs','approval-ui.mjs']){
     assert.equal((await fetchPage(worker,'/browser/'+asset,enabled)).status,200);
+  }
+  for(const [file,mime] of [['workspace.css','text/css'],['browser-workspace.css','text/css'],['manifest.webmanifest','application/manifest+json'],['service-worker.mjs','text/javascript'],['inter-latin.woff2','font/woff2'],['warehouse.webp','image/webp'],['icon-192.png','image/png']]){
+    const r=await fetchPage(worker,'/browser/'+file,enabled);assert.equal(r.status,200);assert.ok(r.headers.get('content-type').startsWith(mime));
   }
   for(const path of ['/browser/browser-pilot.mjs','/browser/worker.production.mjs','/browser/.env','/browser-pilot/','/browser/config.json?leak=1']){
     const r=await fetchPage(worker,path,enabled);assert.equal(r.status,404,path);

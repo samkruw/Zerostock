@@ -1,57 +1,96 @@
 <!doctype html>
 <html lang="de">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ZeroStock · Lager</title>
-<style>
-body{font:1rem/1.55 system-ui,sans-serif;background:#edf4ef;color:#172c23;margin:0;padding:1rem}
-main{box-sizing:border-box;margin:8vh auto;max-width:33rem;background:white;padding:clamp(1rem,4vw,2rem);border:1px solid #becfc5;border-radius:1rem}
-h1{font-size:1.7rem;margin:.2rem 0}h2{font-size:1.3rem}form label{display:block;margin-top:.75rem}
-input,select,button{box-sizing:border-box;font:inherit;padding:.62rem;border-radius:.5rem}
-input,select{width:100%;border:1px solid #687d70}button{border:1px solid #365545;color:#173d2a;background:white;cursor:pointer;margin:.75rem .5rem 0 0}
-button.primary{background:#1a583a;color:white}button:disabled{opacity:.65;cursor:default}
-.device-approval-content strong{display:block;font-size:1.4rem;margin-top:.75rem}
-</style>
-<main>
-  <small>ZEROSTOCK / LAGER</small>
-  <h1>Browser freigeben</h1>
-  <p>Melde dich mit deinem ZeroStock-Konto an. Dieser Browser muss einmalig durch ein freigegebenes Admin-Gerät bestätigt werden.</p>
-  <p id="status" role="status">Anmeldung wird geladen …</p>
-  <form id="login" hidden>
-    <label for="email">E-Mail</label><input id="email" type="email" autocomplete="username" required>
-    <label for="password">Passwort</label><input id="password" type="password" autocomplete="current-password" required>
-    <button name="submitLogin" class="primary" type="submit">Anmelden</button>
-  </form>
-  <section id="device" hidden></section>
-  <section id="approved" hidden>
-    <h2>Dieser Browser ist freigegeben.</h2>
-    <p>Die Freigabe bleibt in diesem Browserprofil gespeichert. Wenn du die Websitedaten löschst, brauchst du eine neue Freigabe.</p>
-    <hr>
-    <section id="warehousePanel" hidden>
-      <h2>Lagerbestand</h2>
-      <p id="warehouseNotice" role="status"></p>
-      <form id="warehouseForm">
-        <label for="warehouseArticle">Artikel</label><select id="warehouseArticle" required></select>
-        <p>Bestand: <strong id="warehouseStock">–</strong></p>
-        <label for="warehouseType">Bewegung</label>
-        <select id="warehouseType"><option value="in">Eingang</option><option value="out">Abgang</option><option value="shrink">Schwund</option></select>
-        <label for="warehouseQty">Menge</label><input id="warehouseQty" type="number" min="1" max="1000" step="1" required value="1">
-        <div id="warehouseSerialLabel" hidden><label for="warehouseSerial">Seriennummern (eine pro Zeile)</label><textarea id="warehouseSerial" rows="3"></textarea></div>
-        <button id="warehouseSubmit" type="submit" class="primary" disabled>Buchung speichern</button>
-      </form>
-    </section>
-    <section id="customerPanel" hidden>
-      <h2>Kundenplaner</h2>
-      <p id="customerNotice" role="status"></p>
-      <label for="customerInstruction">Konfiguration</label><select id="customerInstruction"></select>
-      <label for="customerQty">Anzahl</label><input id="customerQty" type="number" min="1" step="1" value="1">
-      <label for="customerRef">Auftrag / Referenz (optional)</label><input id="customerRef" maxlength="200">
-      <div id="customerResult" aria-live="polite"></div>
-    </section>
-    <button id="recheck" type="button">Freigabe erneut prüfen</button>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#133832">
+<title>ZeroStock · Lagerverwaltung</title>
+<link rel="manifest" href="/browser/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/browser/icon-192.png">
+<link rel="stylesheet" href="/browser/workspace.css">
+<link rel="stylesheet" href="/browser/browser-workspace.css">
+</head>
+<body>
+<div class="authGate" id="authScreen"><div class="authShell">
+  <div class="authPhoto"><div><p>Lagerverwaltung</p><small>Bestand, Container und Packplanung</small></div></div>
+  <div class="authCard"><div class="authBrand"><span class="brandMark" aria-hidden="true"></span><b class="wordmark">Zero<span>Stock</span></b></div>
+    <h2>ZeroStock im Browser</h2><p class="note">Melde dich mit deinem Konto an. Ein Admin bestätigt dieses Browserprofil einmalig auf seinem Handy.</p>
+    <p id="status" role="status">Anmeldung wird geladen …</p>
+    <form id="login" class="authForm" hidden>
+      <label for="email">E-Mail</label><input id="email" type="email" autocomplete="username" required>
+      <label for="password">Passwort</label><input id="password" type="password" autocomplete="current-password" required>
+      <button name="submitLogin" class="btn primary" type="submit">Anmelden</button>
+      <button id="resetPassword" type="button" class="authLink">Passwort vergessen?</button>
+    </form>
+    <section id="device" hidden></section>
+    <noscript>Für ZeroStock ist JavaScript erforderlich.</noscript>
+  </div>
+</div></div>
+<div id="session" class="webAccount" hidden><button id="logout" class="btn" type="button">Abmelden</button></div>
+<section id="approved" hidden>
+  <div id="warehousePanel" class="app" hidden>
+    <aside><div class="brand"><span class="brandMark" aria-hidden="true"></span><b class="wordmark">Zero<span>Stock</span></b></div>
+      <nav id="nav" aria-label="Lager-Navigation">
+        <button type="button" data-web-view="dashboard" class="active"><span>Dashboard</span><span class="icon" data-icon="dashboard"></span></button>
+        <button type="button" data-web-view="stock"><span>Bestand</span><span class="icon" data-icon="cartons"></span></button>
+        <button type="button" data-web-view="scan"><span>QR scannen</span><span class="icon" data-icon="scan"></span></button>
+        <button type="button" data-web-view="config"><span>Konfigurationen</span><span class="icon" data-icon="instructions"></span></button>
+        <button type="button" data-web-view="planner"><span>Planner</span><span class="icon" data-icon="planner"></span></button>
+        <button type="button" data-web-view="journal"><span>Bewegungen</span><span class="icon" data-icon="movements"></span></button>
+        <button type="button" data-web-view="tasks"><span>Aufgaben</span><span class="icon" data-icon="tasks"></span></button>
+        <button type="button" data-web-view="exports"><span>Export</span><span class="icon" data-icon="exports"></span></button>
+      </nav>
+      <div class="sidefoot"><strong>Geschütztes Browserprofil</strong><small>Geräteverwaltung und Erstaufnahme am Admin-Handy</small></div>
+    </aside>
+    <main><div class="top"><div><div class="eyebrow">Lagerverwaltung · Web-App</div><h1 id="webPageTitle">Dashboard</h1></div></div>
+      <p class="note" id="webConnection" role="status"></p>
+      <section class="view active" data-web-panel="dashboard">
+        <div class="dashboardHero"><div class="heroPhoto" aria-hidden="true"></div><div class="heroContent"><h2>Im Lager buchen</h2><p>Bestand, Seriennummern und Packplanung auf einen Blick.</p></div></div>
+        <div class="cards webCards"><div class="card"><small>Artikel</small><strong id="webCount">–</strong></div><div class="card"><small>Bestand OK</small><strong id="webOK">–</strong></div><div class="card"><small>Warnung</small><strong id="webWarn">–</strong></div><div class="card"><small>Kritisch</small><strong id="webCritical">–</strong></div></div>
+        <div class="grid webGrid"><div class="panel"><div class="ph"><div><h3>Lagerbuchung</h3><small>Einmalig und gerätegeprüft</small></div></div>
+          <form class="body formgrid" id="warehouseForm">
+            <label class="full" for="warehouseArticle">Artikel<select id="warehouseArticle" required></select></label>
+            <p class="full">Bestand: <strong id="warehouseStock">–</strong></p>
+            <label for="warehouseType">Bewegung<select id="warehouseType"><option value="in">Eingang</option><option value="out">Abgang</option><option value="shrink">Schwund</option></select></label>
+            <label for="warehouseQty">Menge<input id="warehouseQty" type="number" min="1" max="1000" step="1" required value="1"></label>
+            <div id="warehouseSerialLabel" class="full" hidden><label for="warehouseSerial">Seriennummern (eine pro Zeile)</label><textarea id="warehouseSerial" rows="3"></textarea></div>
+            <label for="warehouseReference">Auftrag / Referenz<input id="warehouseReference" maxlength="200"></label>
+            <label for="warehousePartner">Gegenstelle<input id="warehousePartner" maxlength="120"></label>
+            <label for="warehouseReason">Grund<input id="warehouseReason" maxlength="500"></label>
+            <label for="warehouseNote">Notiz<input id="warehouseNote" maxlength="1000"></label>
+            <p id="warehouseNotice" class="note full" role="status"></p>
+            <button id="warehouseSubmit" type="submit" class="btn primary full" disabled>Buchung speichern</button>
+          </form>
+        </div><div class="panel"><div class="ph"><div><h3>Letzte Bewegungen</h3><small>Aus dem Buchungsjournal</small></div></div><div class="body" id="webRecent"></div></div></div>
+      </section>
+      <section class="view" data-web-panel="stock"><div class="panel"><div class="ph"><div><h3>Artikelbestand</h3><small>Kartons, Plates und Container</small></div><label class="searchField"><span class="icon" data-icon="cartons"></span><input id="webSearch" type="search" placeholder="Artikel, Lagerplatz, Seriennummer" aria-label="Bestand suchen"></label></div>
+      <div class="tablewrap"><table><thead><tr><th>Artikel</th><th>Bezeichnung</th><th>Lagerplatz</th><th>Bestand</th><th>Status</th><th>Aktion</th></tr></thead><tbody id="webStockRows"></tbody></table></div></div>
+      <div class="panel webGap"><div class="ph"><h3>Seriennummern</h3><small id="webSerialTitle">Container auswählen</small></div><div class="body" id="webSerialRows"></div></div></section>
+      <section class="view" data-web-panel="scan"><div class="panel"><div class="ph"><h3>Regalschild / Container scannen</h3></div><div class="body"><div class="actions"><button id="webCameraStart" type="button" class="btn primary">Kamera öffnen</button><button id="webCameraStop" type="button" class="btn">Kamera schliessen</button></div><video id="webVideo" playsinline muted hidden></video><p class="note" id="webScanNotice" role="status">Alternativ die Artikel- oder Seriennummer eingeben.</p><form id="webScanForm" class="formgrid"><label class="full">Code<input id="webScanCode" maxlength="256" required></label><button type="submit" class="btn primary">Suchen</button></form><div id="webScanResults" class="body"></div></div></div></section>
+      <section class="view" data-web-panel="config"><div class="panel"><div class="ph"><div><h3>Konfigurationen</h3><small>Aktive und inaktive Packing-/Container-Konfigurationen</small></div></div><div id="webConfigRows" class="body"></div></div></section>
+      <section class="view" data-web-panel="planner"><div class="panel"><div class="ph"><h3>Packing Planner</h3></div><div class="body formgrid"><label>Konfiguration<select id="webInstruction"></select></label><label>Anzahl<input id="webPlanQty" type="number" min="1" step="1" value="1"></label><label class="full">Auftrag / Referenz<input id="webPlanRef" maxlength="200"></label><div id="webPlanResult" class="full" aria-live="polite"></div></div></div></section>
+      <section class="view" data-web-panel="journal"><div class="panel"><div class="ph"><div><h3>Buchungsjournal</h3><small>Letzte 200 bestätigte Bewegungen</small></div><label class="searchField"><input id="webJournalSearch" type="search" placeholder="Artikel oder Referenz suchen" aria-label="Bewegungen suchen"></label></div><div class="tablewrap"><table><thead><tr><th>Zeit</th><th>Artikel / Serien</th><th>Art</th><th>Menge</th><th>Bestand danach</th><th>Referenz</th><th>Benutzer</th></tr></thead><tbody id="webJournalRows"></tbody></table></div></div></section>
+      <section class="view" data-web-panel="tasks"><div class="panel"><div class="ph"><h3>Bestandswarnungen</h3></div><div class="body" id="webTasks"></div><p class="note body">Manuelle Lieferungs-/Retourenaufgaben und Fotos bleiben in der Android-App lokal.</p></div></section>
+      <section class="view" data-web-panel="exports"><div class="panel"><div class="ph"><h3>Lokaler Export</h3></div><div class="body"><div class="actions"><button type="button" data-export="stock" class="btn">Bestand CSV</button><button type="button" data-export="serials" class="btn">Serien CSV</button><button type="button" data-export="moves" class="btn">Bewegungen CSV</button><button type="button" data-export="excel" class="btn primary">Excel (alle Tabellen)</button></div><p class="note">Geladene Daten; kein Cloud-Upload. Excel führt Artikel- und Seriennummern als Text. Journal: maximal die letzten 200 geladenen Bewegungen.</p></div></div></section>
+    </main>
+  </div>
+  <section id="customerPanel" class="panel webCustomer" hidden>
+    <div class="ph"><div><h2>Kundenplaner</h2><small>Verfügbare Packings und Container</small></div></div>
+    <div class="body formgrid"><p id="customerNotice" class="note full" role="status"></p><label class="full" for="customerInstruction">Konfiguration<select id="customerInstruction"></select></label>
+      <label for="customerQty">Anzahl<input id="customerQty" type="number" min="1" step="1" value="1"></label>
+      <label for="customerRef">Auftrag / Referenz (optional)<input id="customerRef" maxlength="200"></label>
+      <div id="customerResult" class="full" aria-live="polite"></div>
+    </div>
   </section>
-  <div id="session" hidden><button id="logout" type="button">Abmelden</button></div>
-  <noscript>Für ZeroStock ist JavaScript erforderlich.</noscript>
-</main>
+  <div class="webApproval"><small>Dieser Browser ist freigegeben.</small><button id="recheck" type="button" class="btn">Freigabe erneut prüfen</button></div>
+</section>
+<dialog id="webLabelDialog" class="panel webLabel">
+  <div class="ph"><h3>Regalschild</h3><button type="button" class="btn" id="webLabelClose">Schliessen</button></div>
+  <div class="body"><h2 id="webLabelTitle"></h2><p id="webLabelName"></p><p id="webLabelLocation" class="note"></p><div id="webLabelQR"></div><code id="webLabelCode"></code>
+    <div class="actions webGap"><button type="button" class="btn primary" id="webLabelPrint">Drucken</button><button type="button" class="btn" id="webLabelDownload">QR herunterladen</button></div>
+  </div>
+</dialog>
+<script defer src="/browser/qrcode.min.js"></script>
 <script type="module" src="/browser/browser-production.mjs"></script>
+</body>
 </html>

@@ -24,5 +24,5 @@ export function createBrowserStockClient({projectId,getUser,path='/browser-stock
     const signature=await device.sign(JSON.stringify(['zerostock.warehouse.browser.v1',projectId,uid,browserId,c.challengeId,bodyHash,c.expiresAt]));
     return send({action:'commit',browserId,body,challengeId:c.challengeId},signature);
   }
-  return {read:()=>execute({type:'read'}),list:()=>execute({type:'list'}),book:execute};
+  return {read:()=>execute({type:'read'}),list:()=>execute({type:'list'}),snapshot:()=>execute({type:'snapshot'}),book:execute};
 }

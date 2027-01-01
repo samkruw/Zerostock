@@ -42,7 +42,7 @@ export function createProductionWorker({createFirebase=env=>createWorkerFirebase
         if(projectId!==env.TRACK_PROJECT_ID)throw Error('Project mismatch.');
         const approvals=createDeviceApprovalService({projectId,verifyIdToken,repository,allowedPlatforms:['android','browser'],allowUnregisteredAndroidStatus:true,enableUserManagement:true,enableCustomerPlanning:true,lookupProductionUser});
         const warehouse=createStagedWarehouseService({projectId,platform:'android',verifyIdToken,repository});
-        const browserWarehouse=createStagedWarehouseService({projectId,platform:'browser',verifyIdToken,repository});
+        const browserWarehouse=createStagedWarehouseService({projectId,platform:'browser',verifyIdToken,repository,allowBrowserSnapshot:true});
         const verifyDevice=createProductionDeviceVerifier(projectId);
         const track=createTrackService({verifyIdToken,verifyDevice,atomicProfiles:true,productionSharedOnly:true,repository:{
           transact:work=>repository.transact(state=>work(state.track,state.users))

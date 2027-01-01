@@ -28,6 +28,7 @@ try:
                                                   body="export const initializeApp=(config)=>({config});"))
         auth_mock = """
         export const browserSessionPersistence={};
+        export async function sendPasswordResetEmail(){}
         export function initializeAuth(){return {currentUser:null};}
         const userFor=uid=>({uid,getIdToken:async()=>uid});
         export function onAuthStateChanged(auth,cb){
@@ -81,6 +82,35 @@ try:
         actual=admin("state")
         assert actual["stock"]==1 and len(actual["movements"])==2
         assert actual["movements"][0]["serialNumbers"]==["0003","0401"]
+        # Full production browser workspace: stock inventory, leading-zero
+        # serial lookup, planner, journal and manual QR fallback.
+        page.locator('[data-web-view="stock"]').click()
+        expect(page.locator("#webStockRows")).to_contain_text("400")
+        page.locator("#webSearch").fill("0401")
+        expect(page.locator("#webStockRows")).to_contain_text("400")
+        page.get_by_role("button", name="QR", exact=True).click()
+        expect(page.locator("#webLabelDialog")).to_be_visible()
+        expect(page.locator("#webLabelCode")).to_contain_text("/browser/#box=container")
+        page.locator("#webLabelClose").click()
+        page.get_by_role("button", name="Serien", exact=True).click()
+        expect(page.locator("#webSerialRows")).to_contain_text("0401")
+        page.locator('[data-web-view="scan"]').click()
+        page.get_by_label("Code", exact=True).fill("0401")
+        page.locator("#webScanForm").get_by_role("button", name="Suchen").click()
+        expect(page.locator("#warehouseSerial")).to_have_value("0401")
+        page.locator('[data-web-view="config"]').click()
+        expect(page.locator("#webConfigRows")).to_contain_text("Packing für Kunde")
+        page.locator('[data-web-view="planner"]').click()
+        expect(page.locator("#webPlanResult")).to_contain_text("Maximale Kapazität: 3")
+        page.locator("#webPlanQty").fill("4")
+        expect(page.locator("#webPlanResult")).to_contain_text("Auftrag nicht möglich")
+        page.locator('[data-web-view="journal"]').click()
+        expect(page.locator("#webJournalRows")).to_contain_text("0003")
+        page.locator('[data-web-view="exports"]').click()
+        with page.expect_download() as download:
+            page.get_by_role("button", name="Excel (alle Tabellen)").click()
+        exported = Path(download.value.path()).read_text()
+        assert 'ss:Type="String">0401' in exported
         page.get_by_role("button", name="Abmelden").click()
         expect(page.locator("#warehousePanel")).to_be_hidden()
         expect(page.locator("#warehouseStock")).to_have_text("–")
