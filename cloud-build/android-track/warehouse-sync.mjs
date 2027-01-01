@@ -1,9 +1,12 @@
 // Shared staging protocol adapter. No Firebase writer or fallback exists here.
 export const warehouseStagingEndpoint='https://warehouse-staging.zerostock.invalid/warehouse-staging';
+// Production endpoint is not caller-configurable. Only the separate candidate
+// transport may select this target; the current host remains staging-only.
+export const warehouseProductionEndpoint='https://zerostock-v6-produktiv.blackwhitereligion.workers.dev/warehouse';
 const encode=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const error=code=>Object.assign(Error(code),{code});
 const fails={'opening-conflict':'WAREHOUSE_OPENING_CONFLICT','opening-limit':'WAREHOUSE_OPENING_LIMIT','instruction-exists':'WAREHOUSE_INSTRUCTION_EXISTS','instruction-missing':'WAREHOUSE_INSTRUCTION_MISSING','instruction-conflict':'WAREHOUSE_INSTRUCTION_CONFLICT','instruction-materials':'WAREHOUSE_INSTRUCTION_MATERIALS','article-exists':'WAREHOUSE_ARTICLE_EXISTS','article-conflict':'WAREHOUSE_ARTICLE_CONFLICT',stale:'WAREHOUSE_JOB_STALE','not-ready':'WAREHOUSE_JOB_NOT_READY',missing:'CARTON_NOT_FOUND',conflict:'ID_COLLISION_OR_MOVEMENT_MISMATCH',serials:'INVALID_CONTAINER_SERIAL',insufficient:'INSUFFICIENT_STOCK_SERVER'};
-export function createAndroidWarehouseTransport({getUser,projectId,getDevice,sign,request=fetch}){
+function createFixedWarehouseTransport({getUser,projectId,getDevice,sign,request=fetch},endpoint){
   return async (uid,operation,expectedMovement)=>{
     const actor=()=>{const user=getUser();if(!uid||user?.uid!==uid)throw error('AUTH_ACTOR_MISMATCH');return user;};
     const idToken=await actor().getIdToken();actor();
@@ -12,7 +15,7 @@ export function createAndroidWarehouseTransport({getUser,projectId,getDevice,sig
     const body=JSON.stringify(operation);
     async function send(message,signature){
       actor();
-      const r=await request(warehouseStagingEndpoint,{method:'POST',credentials:'omit',cache:'no-store',
+      const r=await request(endpoint,{method:'POST',credentials:'omit',cache:'no-store',
         redirect:'error',signal:AbortSignal.timeout(8000),
         headers:{Authorization:'Bearer '+idToken,'Content-Type':'application/json'},
         body:JSON.stringify({message:JSON.stringify(message),signature})});
@@ -20,7 +23,7 @@ export function createAndroidWarehouseTransport({getUser,projectId,getDevice,sig
       if(r.status===401||r.status===403)throw error('WAREHOUSE_ACCESS_PENDING');
       if(r.status===400)throw error('INVALID_WAREHOUSE_MOVEMENT');
       if(!r.ok)throw error('WAREHOUSE_SYNC_RETRY');
-      return r.json();
+      const result=await r.json();actor();return result;
     }
     const c=await send({action:'prepare',browserId,body});
     const bodyHash=encode(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(body)));
@@ -51,6 +54,25 @@ export function createAndroidWarehouseTransport({getUser,projectId,getDevice,sig
     if(!['booked','duplicate'].includes(result.status)||result.movementId!==expectedMovement||
        !Number.isSafeInteger(result.stock)||result.stock<0)throw error('WAREHOUSE_SYNC_RETRY');
     return {serverId:result.movementId,stockAfter:result.stock};
+  };
+}
+
+export function createAndroidWarehouseTransport(options){
+  return createFixedWarehouseTransport(options,warehouseStagingEndpoint);
+}
+
+// Candidate only; the native adapter must independently pin package/signer and
+// use the protected production Keystore alias. The host does not register it.
+export function createProductionAndroidWarehouseTransport({getAuth,getEpoch,native,request=fetch}){
+  const projectId='zerostock-v6-produktiv';
+  if(typeof getAuth!=='function'||typeof getEpoch!=='function'||typeof native?.publicIdentity!=='function'||typeof native?.sign!=='function')throw Error('Production identity adapter required.');
+  return async (uid,operation,expectedMovement)=>{
+    const auth=getAuth(),user=auth?.currentUser,epoch=getEpoch();
+    const getUser=()=>getAuth()===auth&&auth?.app?.options?.projectId===projectId&&
+      auth.currentUser===user&&user?.uid===uid&&Number.isSafeInteger(epoch)&&epoch>=0&&getEpoch()===epoch?user:null;
+    const perform=createFixedWarehouseTransport({getUser,projectId,
+      getDevice:()=>native.publicIdentity(),sign:payload=>native.sign(payload),request},warehouseProductionEndpoint);
+    return perform(uid,operation,expectedMovement);
   };
 }
 
