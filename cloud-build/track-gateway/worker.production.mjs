@@ -6,6 +6,7 @@ import {productionServerConfiguration,productionWorkerOrigin} from './production
 import {createTrackService} from './service.mjs';
 import {createWorkerFirebase} from './worker-firebase.mjs';
 import {createWorkerHandler} from './worker-http.mjs';
+import {browserProductionResponse} from './browser-production-http.mjs';
 
 const androidOrigin='https://localhost';
 const controlledRoutes=new Set(['/track','/warehouse','/device-approvals','/browser-warehouse']);
@@ -19,6 +20,8 @@ export function createProductionWorker({createFirebase=env=>createWorkerFirebase
   return {async fetch(request,env){
     const {origin,pathname}=new URL(request.url);
     if(origin!==productionWorkerOrigin)return response(404);
+    const browserPage=browserProductionResponse(request,env);
+    if(browserPage)return browserPage;
     try{productionServerConfiguration(env);}catch{return response(503);}
     if(request.method==='GET'&&pathname==='/healthz')
       return response(200,env.ZS_ANDROID_ACCESS==='enabled'?'configured':'locked');

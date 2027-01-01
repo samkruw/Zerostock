@@ -5,6 +5,8 @@ on:
     paths:
       - .github/workflows/v6-browser-production-candidate.yml
       - cloud-build/track-gateway/**
+      - cloud-build/device-access/**
+      - .github/scripts/browser-production-qa.py
       - specs/v6-browser-production-candidate/**
 permissions:
   contents: read
@@ -21,4 +23,23 @@ jobs:
           node-version: '22'
       - name: Test guarded browser and Android with synthetic data only
         run: |
-          node --test cloud-build/track-gateway/worker.production{,.browser}.test.mjs cloud-build/track-gateway/browser-{booking-policy,warehouse,stock,pilot}.test.mjs cloud-build/track-gateway/device-approval-service.test.mjs cloud-build/track-gateway/track-warehouse-movement.test.mjs specs/v6-firebase-proof-binding/binding.test.mjs
+          node cloud-build/track-gateway/generate-browser-production-assets.mjs --check
+          node cloud-build/track-gateway/generate-browser-pilot-assets.mjs --check
+          node --test cloud-build/track-gateway/worker.production{,.browser,.browser-page}.test.mjs cloud-build/track-gateway/browser-{booking-policy,warehouse,stock,pilot}.test.mjs cloud-build/track-gateway/device-approval-service.test.mjs cloud-build/track-gateway/track-warehouse-movement.test.mjs specs/v6-firebase-proof-binding/binding.test.mjs
+  browser-ui:
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.56.0-noble
+      options: --ipc=host
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test actual candidate page with local Worker and synthetic accounts
+        run: |
+          python -m pip install --disable-pip-version-check --target "$RUNNER_TEMP/browser-qa" playwright==1.56.0
+          PYTHONPATH="$RUNNER_TEMP/browser-qa" python .github/scripts/browser-production-qa.py

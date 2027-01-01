@@ -1,3 +1,5 @@
 # Fortschritt 2027-01-01
 
 Basis `be15a5a73b35c890428fd221099a714eb581bda5` (native V6 recovery). Die Browser-Serverroute fehlt dort. Die neuen Tests schlugen vor der Implementierung mit HTTP 404 statt 503/403 fehl. Kandidat unterstützt den gemeinsam geschützten Lagerbestand mit separater Browser-Sperre. Keine Änderungen an produktiver Worker-Konfiguration oder Pilot. Kein Live-Zugriff und kein APK-Release. Siehe spec.md und checklist.md für Nachweisgrenzen.
+
+Zweiter Schritt: getrennte, standardmässig gesperrte Browserseite mit Firebase-E-Mail/Passwort-Konfiguration ausschliesslich über den öffentlichen Client-Konfigurationswert aus der Worker-Umgebung. Keine Admin-Secrets. Nur erlaubte Assets, strikte Origin und CSP, keine Pilot-Übungsartikel. Eingeschränkte Lageransicht (Lesen, Ein-/Ausbuchen und Schwund), nicht die vollständige V5-PWA. Chromium-Abnahme mit lokalem Worker und simuliertem Login ist im CI definiert; lokale Chromium-Binärdatei fehlt. 168 lokale Offline-Regressionen erfolgreich, kein realer Firebase-Zugriff.

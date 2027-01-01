@@ -4,7 +4,8 @@
 - [x] Browser identity separately approved by Android admin; same-origin and platform boundaries.
 - [x] Leading-zero container serial and repeated operation; approved Android observes stock.
 - [x] Revocation rejects prepared browser commit; no stock mutation.
-- [ ] UI mapped to the guarded production candidate; verify with test browser and Firebase login.
+- [x] Candidate browser warehouse UI and exact page/asset allowlist (static local tests).
+- [ ] Chromium synthetic login and browser flow in CI; real Firebase login and full V5-PWA feature parity still open.
 - [ ] Verify native Android signed production-candidate identity and safe configuration; actual APK update gate and data preservation on physical device.
 - [ ] Verify actual configuration, roles/module permissions, two-device sync, first-admin recovery and limits in separately authorised non-production data.
 - [ ] Owner release approval; production still locked. No test here is evidence of real deployment or day-one stock entry.

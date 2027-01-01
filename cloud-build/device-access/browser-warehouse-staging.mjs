@@ -2,12 +2,15 @@
 // The public Worker never emits that config flag or exposes the staging API.
 import {createBrowserStockClient} from './browser-stock-client.mjs';
 
-export function mountWarehouseStaging({doc,root,projectId,getUser,storage=sessionStorage}){
-  const client=createBrowserStockClient({projectId,getUser,path:'/warehouse-staging'});
+export function mountWarehouseStaging({doc,root,projectId,getUser,storage=sessionStorage,path='/warehouse-staging'}){
+  const production=path==='/browser-warehouse';
+  if(!production&&path!=='/warehouse-staging')throw Error('Unzulässiger Lagerpfad.');
+  if(production&&projectId!=='zerostock-v6-produktiv')throw Error('Falsches Projekt.');
+  const client=createBrowserStockClient({projectId,getUser,path});
   const node=id=>doc.getElementById(id),select=node('warehouseArticle'),form=node('warehouseForm'),
     stock=node('warehouseStock'),serial=node('warehouseSerial'),serialLabel=node('warehouseSerialLabel'),
     quantity=node('warehouseQty'),type=node('warehouseType'),notice=node('warehouseNotice'),submit=node('warehouseSubmit');
-  const key='zerostock-warehouse-staging:'+projectId+':'+getUser().uid;
+  const key=(production?'zerostock-warehouse-production:':'zerostock-warehouse-staging:')+projectId+':'+getUser().uid;
   let pending,articles=[],busy=false;
   try{pending=JSON.parse(storage.getItem(key));}catch{}
   const selected=()=>articles.find(a=>a.id===select.value);
@@ -19,7 +22,7 @@ export function mountWarehouseStaging({doc,root,projectId,getUser,storage=sessio
     quantity.disabled=article?.kind==='container'||Boolean(pending)||busy;
     select.disabled=type.disabled=serial.disabled=Boolean(pending)||busy;
     submit.disabled=busy||(!article&&!pending);
-    submit.textContent=pending?'Gleiche Buchung erneut prüfen':'Buchung im Testlager speichern';
+    submit.textContent=pending?'Gleiche Buchung erneut prüfen':(production?'Buchung speichern':'Buchung im Testlager speichern');
   }
   async function refresh(){
     const r=await client.list();
@@ -60,5 +63,5 @@ export function mountWarehouseStaging({doc,root,projectId,getUser,storage=sessio
     finally{busy=false;if(getUser())render();}
   };
   root.hidden=false;render();
-  void refresh().catch(()=>{if(getUser())notice.textContent='Testlager derzeit nicht verfügbar.';});
+  void refresh().catch(()=>{if(getUser())notice.textContent=production?'Lager derzeit nicht verfügbar.':'Testlager derzeit nicht verfügbar.';});
 }
