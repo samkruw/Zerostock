@@ -1,0 +1,76 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash,generateKeyPairSync,sign,randomUUID} from 'node:crypto';
+import {createProductionDeviceClients} from './production-device-clients.mjs';
+import {createProductionWorker} from '../track-gateway/worker.production.mjs';
+import {createRestTrackRepository} from '../track-gateway/worker-firebase.mjs';
+import {returnMovementId} from './return-stock.mjs';
+import {sharedTrackJob} from './sync-shape.mjs';
+import {deviceEnrollmentKey} from '../track-gateway/device-approval-service.mjs';
+import {productionDatabaseURL,productionProjectId as project,productionWorkerOrigin as origin} from '../track-gateway/production-target.mjs';
+function device(uid){
+  const k=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),pub=k.publicKey.export({type:'spki',format:'der'}),deviceId=createHash('sha256').update(pub).digest('base64url'),publicKey=pub.toString('base64url');
+  return {uid,deviceId,publicKey,entry:{uid,active:true,publicKey},native:{publicIdentity:async()=>({deviceId,publicKey,deviceLabel:'Testgerät'}),sign:async({payload})=>({signature:sign('sha256',Buffer.from(payload),k.privateKey).toString('base64url')})}};
+}
+function fixture(){
+  const admin=device('admin'),staff=device('staff');let epoch=1,version=1;
+  let state={users:{admin:{active:true,role:'admin',name:'Admin'},staff:{active:true,role:'employee',name:'Staff'}},containerTrack:{pilotDevices:{[deviceEnrollmentKey(admin.uid,admin.deviceId)]:admin.entry}}};
+  const repo=createRestTrackRepository(async(path,opts)=>{
+    assert.equal(path,'warehouseV6');if(opts.method==='GET')return Response.json(state,{headers:{etag:String(version)}});
+    if(opts.headers['If-Match']!==String(version))return new Response(null,{status:412});state=JSON.parse(opts.body);version++;return new Response(null,{status:200});
+  },{accessPilot:true,productionState:true});
+  const worker=createProductionWorker({createFirebase:()=>({projectId:project,approvalRepository:repo,verifyIdToken:async uid=>{assert.ok(['admin','staff'].includes(uid));return {uid};},readOwnProfile:async uid=>state.users[uid]})});
+  const env={TRACK_PROJECT_ID:project,TRACK_DATABASE_URL:productionDatabaseURL,ZS_WORKER_ORIGIN:origin,ZS_ANDROID_ACCESS:'enabled'};
+  const calls=[];
+  const options=d=>({getAuth:()=>d.auth??= {app:{options:{projectId:project}},currentUser:{uid:d.uid,getIdToken:async()=>d.uid}},getEpoch:()=>epoch,native:d.native,request:async(url,init)=>{
+    calls.push(url);assert.equal(new URL(url).origin,origin);assert.equal(init.redirect,'error');
+    return worker.fetch(new Request(url,{...init,headers:{...init.headers,Origin:'https://localhost'}}),env);
+  }});
+  const A=createProductionDeviceClients(options(admin)),S=createProductionDeviceClients(options(staff));
+  return {A,S,admin,staff,calls,options,renew:()=>{epoch++;},root:()=>state};
+}
+test('new Android can read own profile, request device, receive admin approval and use only assigned Track permissions',async()=>{
+  const f=fixture();assert.equal((await f.S.profile('staff')).role,'employee');
+  assert.equal((await f.S.approval.status()).status,'not-requested');
+  await assert.rejects(f.S.track.authorize(),{status:403});
+  const pending=await f.S.approval.request();assert.equal(pending.status,'pending');
+  const list=await f.A.approval.list();assert.equal(list.requests.length,1);
+  assert.equal((await f.A.approval.approve(list.requests[0].requestId)).status,'approved');
+  assert.equal((await f.S.approval.status()).status,'approved');
+  await assert.rejects(f.S.track.authorize(),{status:403});
+  await f.A.track.request('setGrants',{uid:'staff',permissions:{read:true,write:false,photos:false,export:false,import:false}});
+  assert.equal((await f.S.track.authorize()).permissions.read,true);
+  assert.deepEqual(await f.S.track.list(),{records:[],events:[]});
+  await assert.rejects(f.S.track.approve('write'),{status:403});
+  await f.A.approval.revoke(deviceEnrollmentKey('staff',f.staff.deviceId));
+  assert.equal((await f.S.approval.status()).status,'revoked');await assert.rejects(f.S.track.authorize(),{status:403});
+});
+test('session renewals during native signing block network calls for Track and approval',async()=>{
+  for(const action of ['track','approval']){
+    const f=fixture(),native=f.staff.native,old=native.sign;native.sign=async payload=>{const result=await old(payload);f.renew();return result;};
+    const opts=f.options(f.staff);opts.native=native;const client=createProductionDeviceClients(opts);
+    await assert.rejects(action==='track'?client.track.authorize():client.approval.request());
+    assert.deepEqual(f.calls,[]);
+  }
+});
+
+test('production client flow books delivery and new serial return exactly once while local photos and notes are never stored',async()=>{
+  const f=fixture(),a=f.A,now=Date.now(),kt='KT0007',date='2027-01-01';
+  await a.warehouse('admin',{type:'article',mode:'create',articleId:'400',article:'400',name:'Container',location:'TEST',kind:'container',warn:0,min:0,externalRef:''});
+  const opening=randomUUID();await a.warehouse('admin',{type:'opening',articleId:'400',operationId:opening,qty:1,serialNumbers:['0003']},'opening-'+opening);
+  await a.track.sync({kind:'order',id:kt,kt,baseRevision:0,eventId:randomUUID(),at:now,body:{kt}});
+  await assert.rejects(a.track.sync({kind:'timer',id:'local-timer',kt,baseRevision:0,eventId:randomUUID(),at:now,body:{id:'local-timer',kt}}),{status:400});
+  const jobs=[{jobId:randomUUID(),kt,reference:'TEST-A',mode:'delivery',operationDate:date,createdAt:now,containers:[{number:'0003',type:'400',cartonId:'400',photos:{content:{path:'local/secret.jpg'}}}]},
+    {jobId:randomUUID(),kt,reference:'TEST-B',mode:'return',operationDate:date,createdAt:now,returnMeta:{additionalWork:'LOCAL-NOTE'},containers:[{number:'0401',type:'400',cartonId:'400',completedAt:now+1,photos:{content:{path:'local/secret.jpg'}}}]}];
+  for(const job of jobs){
+    const envelope={kind:'job',id:job.jobId,kt,baseRevision:0,eventId:randomUUID(),at:now,body:job};
+    await assert.rejects(a.track.sync(envelope),{status:400});
+    const synced=await a.track.sync({...envelope,eventId:randomUUID(),body:sharedTrackJob(job)});assert.equal(synced.revision,1);
+    const move={type:'track',jobId:job.jobId,index:0,revision:1,mode:job.mode},id=returnMovementId(job,0);
+    const first=await a.warehouse('admin',move,id),second=await a.warehouse('admin',move,id);
+    assert.equal(first.stockAfter,job.mode==='delivery'?0:1);assert.equal(second.stockAfter,first.stockAfter);
+  }
+  assert.equal(f.root().cartons['400'].stock,1);
+  assert.equal(Object.keys(f.root().movements).length,3);
+  assert.doesNotMatch(JSON.stringify(f.root()),/local\/secret|LOCAL-NOTE/);
+});

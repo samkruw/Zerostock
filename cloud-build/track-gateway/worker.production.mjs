@@ -7,9 +7,10 @@ import {createTrackService} from './service.mjs';
 import {createWorkerFirebase} from './worker-firebase.mjs';
 import {createWorkerHandler} from './worker-http.mjs';
 import {browserProductionResponse} from './browser-production-http.mjs';
+import {productionSessionHandler} from './production-session-http.mjs';
 
 const androidOrigin='https://localhost';
-const controlledRoutes=new Set(['/track','/warehouse','/device-approvals','/browser-warehouse']);
+const controlledRoutes=new Set(['/track','/warehouse','/device-approvals','/browser-warehouse','/session']);
 const response=(status,body=null)=>new Response(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 
 // Deployment does not imply enablement. The browser booking candidate has a
@@ -36,19 +37,20 @@ export function createProductionWorker({createFirebase=env=>createWorkerFirebase
     try{
       let handlers=bindings.get(env);
       if(!handlers){
-        const {projectId,verifyIdToken,approvalRepository:repository}=createFirebase(env);
+        const {projectId,verifyIdToken,readOwnProfile,approvalRepository:repository}=createFirebase(env);
         if(projectId!==env.TRACK_PROJECT_ID)throw Error('Project mismatch.');
-        const approvals=createDeviceApprovalService({projectId,verifyIdToken,repository,allowedPlatforms:['android','browser']});
+        const approvals=createDeviceApprovalService({projectId,verifyIdToken,repository,allowedPlatforms:['android','browser'],allowUnregisteredAndroidStatus:true});
         const warehouse=createStagedWarehouseService({projectId,platform:'android',verifyIdToken,repository});
         const browserWarehouse=createStagedWarehouseService({projectId,platform:'browser',verifyIdToken,repository});
         const verifyDevice=createProductionDeviceVerifier(projectId);
-        const track=createTrackService({verifyIdToken,verifyDevice,atomicProfiles:true,repository:{
+        const track=createTrackService({verifyIdToken,verifyDevice,atomicProfiles:true,productionSharedOnly:true,repository:{
           transact:work=>repository.transact(state=>work(state.track,state.users))
         }});
         handlers={
           '/device-approvals':createApprovalHttpHandler({allowedOrigins:[androidOrigin,productionWorkerOrigin],execute:input=>approvals({...input,platform:input.origin===productionWorkerOrigin?'browser':'android'})}),
           '/warehouse':createApprovalHttpHandler({pathname:'/warehouse',allowedOrigins:[androidOrigin],execute:warehouse}),
           '/browser-warehouse':createApprovalHttpHandler({pathname:'/browser-warehouse',allowedOrigins:[productionWorkerOrigin],execute:browserWarehouse}),
+          '/session':productionSessionHandler({verifyIdToken,readOwnProfile}),
           '/track':createWorkerHandler(track)
         };
         bindings.set(env,handlers);

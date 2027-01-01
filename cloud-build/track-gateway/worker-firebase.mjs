@@ -156,7 +156,13 @@ export function createWorkerFirebase(env,{request=fetch,now=Date.now,production=
     return http(databaseURL+path+'.json'+(exportFormat?'?format=export':''),{method,headers:requestHeaders,body});
   }
 
-  return {projectId,verifyIdToken,...(production?{verifyProductionAdminSession}:{}),readProfile:async uid=>{
+  const readOwnProfile=async uid=>{
+    if(!production||typeof uid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(uid))fail(403,'Profile unavailable');
+    const res=await rtdb('warehouseV6/users/'+encodeURIComponent(uid));
+    if(!res.ok)fail(503,'Profile unavailable');
+    return await boundedJson(res,32768);
+  };
+  return {projectId,verifyIdToken,...(production?{verifyProductionAdminSession,readOwnProfile}:{}),readProfile:async uid=>{
     const res=await rtdb('users/'+encodeURIComponent(validId(uid)));
     if(!res.ok)fail(503,'Profile unavailable');
     const profile=await boundedJson(res,32768);

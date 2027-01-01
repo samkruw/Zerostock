@@ -45,7 +45,7 @@ function signatureIsValid(key,platform,payload,encoded){
 // The adapter verifies current Firebase identity and makes a single atomic
 // transaction across profiles, device approvals, audit and replay records.
 // No public route, live storage binding or bootstrap bypass is created here.
-export function createDeviceApprovalService({projectId,verifyIdToken,repository,now=Date.now,allowedPlatforms=['android','browser']}){
+export function createDeviceApprovalService({projectId,verifyIdToken,repository,now=Date.now,allowedPlatforms=['android','browser'],allowUnregisteredAndroidStatus=false}){
   if(typeof projectId!=='string'||!/^[a-z][a-z0-9-]{4,62}$/.test(projectId))throw Error('Missing device approval project.');
   return async function execute({idToken,message,signature,platform}){
     if(typeof idToken!=='string'||!idToken||idToken.length>16000||typeof message!=='string'||
@@ -63,7 +63,7 @@ export function createDeviceApprovalService({projectId,verifyIdToken,repository,
       if(adminAction&&(profile.role!=='admin'||approvalStatus!=='approved'))fail(403,'Freigegebenes Admin-Gerät erforderlich.');
       let identity=device||pending;
       if(adminAction&&platform==='browser')fail(403,'Pilotverwaltung nur auf dem Admin-Handy.');
-      if(!identity && e.action==='status' && (platform==='browser'||(projectId===rehearsalProjectId&&platform==='android')) && typeof e.input.publicKey==='string'){
+      if(!identity && e.action==='status' && (platform==='browser'||((projectId===rehearsalProjectId||allowUnregisteredAndroidStatus)&&platform==='android')) && typeof e.input.publicKey==='string'){
         const candidate={publicKey:e.input.publicKey};
         if(!signatureIsValid(publicKey(candidate,e.deviceId),platform,payload,signature))fail(403,'Gerätenachweis ungültig.');
         return {status:'not-requested'};

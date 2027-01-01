@@ -6,7 +6,7 @@ on:
       - .github/workflows/v6-browser-production-candidate.yml
       - cloud-build/track-gateway/**
       - cloud-build/device-access/**
-      - cloud-build/android-track/production-warehouse-transport.*
+      - cloud-build/android-track/production-*.mjs
       - cloud-build/android-track/warehouse-sync.mjs
       - .github/scripts/browser-production-qa.py
       - specs/v6-browser-production-candidate/**
@@ -27,7 +27,7 @@ jobs:
         run: |
           node cloud-build/track-gateway/generate-browser-production-assets.mjs --check
           node cloud-build/track-gateway/generate-browser-pilot-assets.mjs --check
-          node --test cloud-build/track-gateway/worker.production{,.browser,.browser-page}.test.mjs cloud-build/track-gateway/browser-{booking-policy,warehouse,stock,pilot}.test.mjs cloud-build/track-gateway/device-approval-service.test.mjs cloud-build/track-gateway/track-warehouse-movement.test.mjs specs/v6-firebase-proof-binding/binding.test.mjs cloud-build/android-track/production-warehouse-transport.test.mjs
+          node --test cloud-build/track-gateway/worker.production{,.browser,.browser-page,.session}.test.mjs cloud-build/track-gateway/browser-{booking-policy,warehouse,stock,pilot}.test.mjs cloud-build/track-gateway/device-approval-service.test.mjs cloud-build/track-gateway/track-warehouse-movement.test.mjs specs/v6-firebase-proof-binding/binding.test.mjs cloud-build/android-track/production-{warehouse-transport,session-client,device-clients}.test.mjs
   browser-ui:
     runs-on: ubuntu-24.04
     container:

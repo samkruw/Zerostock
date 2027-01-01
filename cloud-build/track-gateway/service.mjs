@@ -3,6 +3,7 @@ import {grants,validateGrants,validId,requestHash,checkAttestation,fail} from '.
 import {normalizeKT,isLegacyOrder,stableJSON,portableRecord} from '../android-track/model.mjs';
 
 import {datedJobKey,jobDate,validOperationDate} from '../android-track/job-date.mjs';
+import {sharedTrackJob} from '../android-track/sync-shape.mjs';
 
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const keys={order:'kt',job:'jobId',timer:'id'};
@@ -76,7 +77,7 @@ function page(map,after){
 
 // The repository commits the callback's complete private subtree atomically.
 // All dependencies are supplied by the server adapter, never by an HTTP caller.
-export function createTrackService({verifyIdToken,decodeIntegrity,verifyDevice,readProfile,repository,atomicProfiles=false,now=Date.now}){
+export function createTrackService({verifyIdToken,decodeIntegrity,verifyDevice,readProfile,repository,atomicProfiles=false,productionSharedOnly=false,now=Date.now}){
   return async function execute({idToken,message,integrityToken}){
     if(typeof idToken!=='string'||idToken.length>16000||typeof message!=='string'||
        Buffer.byteLength(message)>600*1024||typeof integrityToken!=='string'||integrityToken.length>40000)fail(400,'Ungültige Anfrage.');
@@ -161,6 +162,8 @@ export function createTrackService({verifyIdToken,decodeIntegrity,verifyDevice,r
         state.events[eventKey]={uid,eventId,kind:'job',id,kt:record.kt,at:time,clientAt:time,historyId:eventKey,revision,fingerprint,bodyJSON,dateCorrection:correction};
         return {revision};
       }
+      if(productionSharedOnly&&(input.kind==='timer'||input.kind==='job'&&stableJSON(input.body)!==stableJSON(sharedTrackJob(object(input.body)))))
+        fail(400,'Lokale Fotos, Notizen und Timer dürfen nicht synchronisiert werden.');
       const encoded=checkedBody(input), key=input.kind+':'+digest(input.id);
       const eventKey=digest(uid+'\n'+input.eventId);
       const fingerprint=digest(stableJSON(input));
