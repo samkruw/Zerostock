@@ -21,7 +21,7 @@ test('candidate page serves only a production-bound UI and an allowlist of publi
   assert.equal(page.status,200);
   assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
   assert.equal(page.headers.get('cache-control'),'no-store');
-  const html=await page.text();assert.match(html,/\/browser\/browser-production\.mjs/);assert.match(html,/webStockRows/);assert.match(html,/webJournalRows/);assert.match(html,/manifest.webmanifest/);
+  const html=await page.text();assert.match(html,/\/browser\/browser-production\.mjs/);assert.match(html,/id="warehouseArticle" aria-label="Artikel"/);assert.match(html,/id="warehouseType" aria-label="Bewegung"/);assert.match(html,/webStockRows/);assert.match(html,/webJournalRows/);assert.match(html,/manifest.webmanifest/);
   assert.doesNotMatch(html,/TEST-400|Browser-Pilot|warehouse-staging/);
   const config=await fetchPage(worker,'/browser/config.json',{...enabled,TRACK_FIREBASE_SERVICE_ACCOUNT_JSON:'must-not-be-exposed'});
   assert.deepEqual(await config.json(),{projectId:project,apiKey:key});

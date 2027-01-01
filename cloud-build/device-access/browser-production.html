@@ -49,10 +49,10 @@
         <div class="cards webCards"><div class="card"><small>Artikel</small><strong id="webCount">–</strong></div><div class="card"><small>Bestand OK</small><strong id="webOK">–</strong></div><div class="card"><small>Warnung</small><strong id="webWarn">–</strong></div><div class="card"><small>Kritisch</small><strong id="webCritical">–</strong></div></div>
         <div class="grid webGrid"><div class="panel"><div class="ph"><div><h3>Lagerbuchung</h3><small>Einmalig und gerätegeprüft</small></div></div>
           <form class="body formgrid" id="warehouseForm">
-            <label class="full" for="warehouseArticle">Artikel<select id="warehouseArticle" required></select></label>
+            <label class="full" for="warehouseArticle">Artikel<select id="warehouseArticle" aria-label="Artikel" required></select></label>
             <p class="full">Bestand: <strong id="warehouseStock">–</strong></p>
-            <label for="warehouseType">Bewegung<select id="warehouseType"><option value="in">Eingang</option><option value="out">Abgang</option><option value="shrink">Schwund</option></select></label>
-            <label for="warehouseQty">Menge<input id="warehouseQty" type="number" min="1" max="1000" step="1" required value="1"></label>
+            <label for="warehouseType">Bewegung<select id="warehouseType" aria-label="Bewegung"><option value="in">Eingang</option><option value="out">Abgang</option><option value="shrink">Schwund</option></select></label>
+            <label for="warehouseQty">Menge<input id="warehouseQty" aria-label="Menge" type="number" min="1" max="1000" step="1" required value="1"></label>
             <div id="warehouseSerialLabel" class="full" hidden><label for="warehouseSerial">Seriennummern (eine pro Zeile)</label><textarea id="warehouseSerial" rows="3"></textarea></div>
             <label for="warehouseReference">Auftrag / Referenz<input id="warehouseReference" maxlength="200"></label>
             <label for="warehousePartner">Gegenstelle<input id="warehousePartner" maxlength="120"></label>
@@ -76,7 +76,7 @@
   </div>
   <section id="customerPanel" class="panel webCustomer" hidden>
     <div class="ph"><div><h2>Kundenplaner</h2><small>Verfügbare Packings und Container</small></div></div>
-    <div class="body formgrid"><p id="customerNotice" class="note full" role="status"></p><label class="full" for="customerInstruction">Konfiguration<select id="customerInstruction"></select></label>
+    <div class="body formgrid"><p id="customerNotice" class="note full" role="status"></p><label class="full" for="customerInstruction">Konfiguration<select id="customerInstruction" aria-label="Konfiguration"></select></label>
       <label for="customerQty">Anzahl<input id="customerQty" type="number" min="1" step="1" value="1"></label>
       <label for="customerRef">Auftrag / Referenz (optional)<input id="customerRef" maxlength="200"></label>
       <div id="customerResult" class="full" aria-live="polite"></div>
