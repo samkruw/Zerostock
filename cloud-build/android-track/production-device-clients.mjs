@@ -41,6 +41,20 @@ export function createProductionDeviceClients({getAuth,getEpoch,native,request=f
     const signature=await s.sign(JSON.stringify(['zerostock.device-approval.v1',project,s.uid,token,message]));
     return s.send('/device-approvals',token,{message,signature});
   }
+  async function customerPlan(){
+    const result=await userAdminCall('customer.plan');
+    if(!Array.isArray(result?.instructions)||result.instructions.length>250||Object.keys(result).length!==1)throw error(503);
+    const fields=['id','name','description','version','kind','active','capacity'],ids=new Set();
+    for(const row of result.instructions){
+      if(!row||Object.keys(row).length!==fields.length||Object.keys(row).some(k=>!fields.includes(k))||
+         typeof row.id!=='string'||!row.id||row.id.length>120||ids.has(row.id)||['__proto__','constructor','prototype'].includes(row.id)||
+         typeof row.name!=='string'||row.name.length>200||typeof row.description!=='string'||row.description.length>1000||
+         typeof row.version!=='string'||row.version.length>80||!['packing','container'].includes(row.kind)||row.active!==true||
+         !Number.isSafeInteger(row.capacity)||row.capacity<0)throw error(503);
+      ids.add(row.id);
+    }
+    return result;
+  }
   const users={list:()=>userAdminCall('users.list'),update:input=>userAdminCall('users.update',input),register:input=>userAdminCall('users.register',input)};
   async function trackRequest(action,input={}){
     if(!['authorize','list','sync','getGrants','setGrants','correctJobDate'].includes(action))throw error(400);
@@ -71,5 +85,5 @@ export function createProductionDeviceClients({getAuth,getEpoch,native,request=f
   }
   const track={request:trackRequest,authorize,async approve(name){const grant=await authorize();if(!names.includes(name)||grant.permissions[name]!==true)throw error();return grant;},list,sync:input=>trackRequest('sync',input)};
   const warehouse=createProductionAndroidWarehouseTransport({getAuth,getEpoch,native:{publicIdentity:()=>native.publicIdentity(),sign:async payload=>(await native.sign({payload})).signature},request});
-  return {profile:createProductionSessionClient({getAuth,getEpoch,request}),approval,track,warehouse,users};
+  return {profile:createProductionSessionClient({getAuth,getEpoch,request}),approval,track,warehouse,users,customerPlan};
 }

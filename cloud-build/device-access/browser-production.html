@@ -40,6 +40,14 @@ button.primary{background:#1a583a;color:white}button:disabled{opacity:.65;cursor
         <button id="warehouseSubmit" type="submit" class="primary" disabled>Buchung speichern</button>
       </form>
     </section>
+    <section id="customerPanel" hidden>
+      <h2>Kundenplaner</h2>
+      <p id="customerNotice" role="status"></p>
+      <label for="customerInstruction">Konfiguration</label><select id="customerInstruction"></select>
+      <label for="customerQty">Anzahl</label><input id="customerQty" type="number" min="1" step="1" value="1">
+      <label for="customerRef">Auftrag / Referenz (optional)</label><input id="customerRef" maxlength="200">
+      <div id="customerResult" aria-live="polite"></div>
+    </section>
     <button id="recheck" type="button">Freigabe erneut prüfen</button>
   </section>
   <div id="session" hidden><button id="logout" type="button">Abmelden</button></div>

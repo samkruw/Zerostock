@@ -2,6 +2,7 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/12.17.1/firebase
 import {initializeAuth,browserSessionPersistence,onAuthStateChanged,signInWithEmailAndPassword,signOut} from 'https://www.gstatic.com/firebasejs/12.17.1/firebase-auth.js';
 import {createBrowserApprovalClient} from './browser-approval-client.mjs';
 import {mountWarehouseStaging} from './browser-warehouse-staging.mjs';
+import {mountCustomerPlan} from './browser-customer-plan.mjs';
 import {mountDeviceRequest} from './approval-ui.mjs';
 const by=id=>document.getElementById(id);
 const form=by('login'),password=by('password'),session=by('session'),status=by('status'),panel=by('device'),result=by('approved'),warehouse=by('warehousePanel');
@@ -12,8 +13,8 @@ try{
   });
   if(config.projectId!=='zerostock-v6-produktiv'||!/^AIza[A-Za-z0-9_-]{20,90}$/.test(config.apiKey)||Object.keys(config).length!==2)throw Error();
   const auth=initializeAuth(initializeApp(config,'zerostock-browser-production'),{persistence:browserSessionPersistence});
-  let mounted,epoch=0;
-  const reset=()=>{epoch++;mounted?.dispose();mounted=null;result.hidden=true;warehouse.hidden=true;by('warehouseArticle').replaceChildren();by('warehouseStock').textContent='–';by('warehouseSerial').value='';by('warehouseQty').value='1';by('warehouseNotice').textContent='';};
+  let mounted,customerMount,epoch=0;
+  const reset=()=>{epoch++;mounted?.dispose();mounted=null;customerMount?.dispose();customerMount=null;result.hidden=true;warehouse.hidden=true;by('warehouseArticle').replaceChildren();by('warehouseStock').textContent='–';by('warehouseSerial').value='';by('warehouseQty').value='1';by('warehouseNotice').textContent='';};
   onAuthStateChanged(auth,user=>{
     reset();const currentEpoch=epoch;
     form.hidden=Boolean(user);session.hidden=!user;panel.hidden=!user;status.textContent='';
@@ -22,9 +23,10 @@ try{
     try{
       const client=createBrowserApprovalClient({projectId:config.projectId,getUser});
       by('recheck').onclick=()=>location.reload();
-      mounted=mountDeviceRequest(panel,{client,platform:'browser',checkOnMount:true,isCurrent:()=>Boolean(getUser()),onApproved:()=>{
+      mounted=mountDeviceRequest(panel,{client,platform:'browser',checkOnMount:true,isCurrent:()=>Boolean(getUser()),onApproved:approval=>{
         if(!getUser())return;panel.hidden=true;result.hidden=false;
-        mountWarehouseStaging({doc:document,root:warehouse,projectId:config.projectId,getUser,path:'/browser-warehouse'});
+        if(approval.role==='customer'){warehouse.hidden=true;customerMount=mountCustomerPlan({root:by('customerPanel'),client,getUser});}
+        else mountWarehouseStaging({doc:document,root:warehouse,projectId:config.projectId,getUser,path:'/browser-warehouse'});
       }});
     }catch{status.textContent='Die Freigabe benötigt einen Browser mit sicherem lokalem Speicher.';}
   },()=>{reset();status.textContent='Die Anmeldung konnte nicht geprüft werden.';});

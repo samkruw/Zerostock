@@ -29,13 +29,13 @@ try:
         auth_mock = """
         export const browserSessionPersistence={};
         export function initializeAuth(){return {currentUser:null};}
-        const user={uid:'staff',getIdToken:async()=> 'staff'};
+        const userFor=uid=>({uid,getIdToken:async()=>uid});
         export function onAuthStateChanged(auth,cb){
-          auth.cb=cb; auth.currentUser=sessionStorage.fixtureAccount?user:null; queueMicrotask(()=>cb(auth.currentUser));
+          auth.cb=cb; auth.currentUser=sessionStorage.fixtureAccount?userFor(sessionStorage.fixtureAccount):null; queueMicrotask(()=>cb(auth.currentUser));
         }
         export async function signInWithEmailAndPassword(auth,email,password){
-          if(email!=='test@example.invalid'|| password!=='local-only')throw Error('Fixture identity mismatch');
-          sessionStorage.fixtureAccount='staff';auth.currentUser=user;auth.cb(user);
+          if(!['test@example.invalid','customer@example.invalid'].includes(email)|| password!=='local-only')throw Error('Fixture identity mismatch');
+          const uid=email.startsWith('customer')?'customer':'staff';sessionStorage.fixtureAccount=uid;auth.currentUser=userFor(uid);auth.cb(auth.currentUser);
         }
         export async function signOut(auth){sessionStorage.removeItem('fixtureAccount');auth.currentUser=null;auth.cb(null);}
         """
@@ -92,6 +92,28 @@ try:
         admin("revoke", {"id": browser_id})
         page.get_by_role("button", name="Freigabe erneut prüfen").click()
         expect(page.get_by_text("Gerät gesperrt. Bitte Admin kontaktieren.")).to_be_visible()
+        page.get_by_role("button", name="Abmelden").click()
+        customer_routes=[]
+        page.on("request",lambda req: customer_routes.append(req.url) if req.url.endswith(("/warehouse","/browser-warehouse","/track")) else None)
+        page.get_by_label("E-Mail").fill("customer@example.invalid")
+        page.get_by_label("Passwort").fill("local-only")
+        page.get_by_role("button", name="Anmelden").click()
+        page.get_by_text("Keine offene Anfrage.").wait_for()
+        page.get_by_role("button", name="Freigabe anfragen").click()
+        expect(page.get_by_text("Warte auf Freigabe.")).to_be_visible()
+        pending = admin("list")["requests"][0]
+        admin("approve", {"requestId": pending["requestId"]})
+        expect(page.locator("#customerPanel")).to_be_visible(timeout=10000)
+        expect(page.locator("#customerResult")).to_contain_text("Verfügbar: 3 Packings")
+        page.get_by_label("Anzahl", exact=True).fill("4")
+        expect(page.locator("#customerResult")).to_contain_text("Auftrag nicht möglich")
+        expect(page.locator("#warehousePanel")).to_be_hidden()
+        assert not customer_routes, customer_routes
+        browser_id=next(d["id"] for d in admin("list")["devices"] if d["platform"]=="browser" and d["user"]!="Admin")
+        admin("revoke", {"id":browser_id})
+        page.get_by_role("button", name="Freigabe erneut prüfen").click()
+        expect(page.get_by_text("Gerät gesperrt. Bitte Admin kontaktieren.")).to_be_visible()
+        expect(page.locator("#customerPanel")).to_be_hidden()
         assert not issues, issues
         browser.close()
     print("Chromium: Anmeldung, Anfrage, Prüfcode, Reload, Freigabe, erneuter Login, Sperre und geschützte Lagerbuchung bestätigt (synthetische Daten, lokaler Worker).")

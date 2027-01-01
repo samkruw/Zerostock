@@ -23,7 +23,7 @@ Die neue, getrennte `production-host-entry.mjs` bindet bestehende native App-Obe
 - [x] Session-Controller akzeptiert aktuelles Konto und sperrt bei Gerätewiderruf, Offline-Zustand oder alter Antwort.
 - [x] Geschützter Host lädt keine direkten Firebase-Profil-/Lager-Abonnements, entfernt die alte REST-Token-in-URL-Profilabfrage und exponiert keine RTDB-Funktionen an die Shell.
 - [x] Host-Entry verbindet native Plugin-Schnittstelle, Lageranzeige, Buchungen, Geräteanfragen und lokalen Track-Store; synthetischer Host-Test prüft die Abfolge. Alte Rehearsal-Bundles bleiben isoliert.
-- [ ] Noch nicht vollständig angebunden: Kundenplaner-Ansicht, Artikelarchivierung, native Offline-Lager-Queue und lokale Aufgaben (manuelle Einträge/Sync-Aufgaben), Datenübernahme, Erstadmin-Dialog. Die reine Source-Check-Hülle verhindert absichtlich das Erzeugen verwaister neuer Firebase-Konten. Diese Hülle ist kein auslieferbarer Ersatz.
+- [ ] Noch nicht vollständig angebunden: native Offline-Lager-Queue und lokale Aufgaben (manuelle Einträge/Sync-Aufgaben), Datenübernahme, Erstadmin-Dialog. Die reine Source-Check-Hülle verhindert absichtlich das Erzeugen verwaister neuer Firebase-Konten. Diese Hülle ist kein auslieferbarer Ersatz.
 - [ ] Echte Firebase-Anmeldung, Registrierung der geprüften Native-Bridge in einem korrekt signierten Kandidaten, echte Geräteprüfung und vollständige Funktionsparität.
 
 Lokaler Stand: 186 Tests grün, Source-only Shell gebaut und Inline-JS syntaktisch geprüft. CI für Source-Check vorgesehen. Keine Kosten und kein Livezugriff.
@@ -41,3 +41,12 @@ Lokaler Stand: 186 Tests grün, Source-only Shell gebaut und Inline-JS syntaktis
 - [x] Lokale HTTP- und Host-Sourcetests mit synthetischen Artikeln, verlorenem Antwortpaket, widerrufenem Gerät, falscher Plattform und nicht vorhandenen Referenzen. Keine Produktivdatenänderung.
 - [ ] Archivwiederherstellung und grössere Bestandsgrenzen separat spezifizieren; bestehender Snapshot begrenzt weiterhin den gesamten Katalog auf 250 Artikel inklusive archivierter Einträge.
 - [ ] Echte APK-Abnahme und Kundenplaner/Offline-/Aufgabenparität weiterhin offen.
+
+## Kundenplaner (01.01.2027)
+CONSTITUTION: Kund*innen erhalten keine internen Artikel, Serien, Bewegungen, Track-Aufträge oder Rollenverwaltung.
+SPECIFY / CLARIFY: Bestehende Ansicht zeigt aktive Packing-/Container-Konfigurationen mit Name, Beschreibung, Version und aggregierter Kapazität. Berechnung serverseitig aus aktuellem Bestand; keine gespeicherte, vom Client geschriebene Summary. Android- und Browser-Kunden melden sich mit Standard-Firebase-Konto an, brauchen explizite Admin-Gerätefreigabe und können diese unter Mehr anfragen.
+PLAN / TASKS / ANALYZE:
+- [x] Produktionsspezifischer signierter Leseaufruf im Geräte-Gateway mit erneuter atomarer Kundenrollen-/Geräteprüfung; nur erlaubte Felder, keine Detaildaten. Nicht in Pilot aktivieren.
+- [x] Separate Android-Leseprojektion und UI-Lebenszyklus, keine Track- oder Warehouse-Aufrufe für Kunden. Veraltete/entzogene/Offline-Ansicht sperren.
+- [x] Tests für Anfrage, Freigabe, Rolle, Widerruf, Kapazitätsupdates, getrennte native Ansicht und keine Datenlecks. Browser-Kundenansicht verwendet dieselbe Freigabe; keine Lagerbuchungssteuerung, Online-/Sichtbarkeitsprüfung und Ablauf.
+- [ ] Chromium-Kundenfluss in GitHub Actions abnehmen (lokal fehlt Chromium-Binärdatei). Echte Firebase-/Android-Geräteabnahme weiterhin offen.

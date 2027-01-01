@@ -106,3 +106,30 @@ test('admin revocation during external account lookup cannot create a profile',a
  await assert.rejects(f.A.users.register({uid:'new-user',email:'new@example.invalid',name:'Neu',role:'employee',language:'de'}),{status:403});
  assert.equal(f.root().users['new-user'],undefined);
 });
+
+test('customer device approval gates a current aggregate plan and never permits warehouse, Track or admin access',async()=>{
+ const f=fixture(),a=f.A,c=f.S;
+ await a.users.update({uid:'staff',role:'customer',expectedRole:'employee',expectedActive:true});
+ await assert.rejects(c.customerPlan(),{status:403});
+ assert.equal((await c.approval.status()).status,'not-requested');
+ assert.equal((await c.approval.request()).status,'pending');
+ assert.equal((await a.approval.list()).requests.length,1);
+ await a.approval.approve((await a.approval.list()).requests[0].requestId);
+ await assert.rejects(c.warehouse('staff',{type:'snapshot'}),{code:'WAREHOUSE_ACCESS_PENDING'});
+ await assert.rejects(c.track.authorize(),{status:403});await assert.rejects(c.users.list(),{status:403});
+ await assert.rejects(a.customerPlan(),{status:403});
+ f.root().cartons={box:{id:'box',article:'INTERNAL-123',name:'Stock secret',stock:8,kind:'carton'},
+   plate:{id:'plate',article:'INTERNAL-PLATE',name:'Hidden plate',stock:6,kind:'plate'},
+   cont:{id:'cont',article:'INTERNAL-CONTAINER',name:'Hidden container',stock:4,kind:'container',containerUnits:{one:{number:'0401'}}}};
+ f.root().instructions={P:{id:'P',name:'Packing A',description:'Visible',version:'1.0',kind:'packing',active:true,materials:[{cartonId:'box',qty:2}]},
+   C:{id:'C',name:'Container A',description:'Visible',version:'2',kind:'container',active:true,containerId:'cont',materials:[{cartonId:'cont',qty:1},{cartonId:'plate',qty:2}]},
+   secret:{id:'secret',name:'Hidden inactive',active:false,materials:[{cartonId:'box',qty:1}]}};
+ f.root().movements={secret:{serialNumbers:['0003'],note:'PRIVATE'}};
+ const plan=await c.customerPlan();
+ assert.deepEqual(plan,{instructions:[{id:'P',name:'Packing A',description:'Visible',version:'1.0',kind:'packing',active:true,capacity:4},
+   {id:'C',name:'Container A',description:'Visible',version:'2',kind:'container',active:true,capacity:3}]});
+ assert.doesNotMatch(JSON.stringify(plan),/INTERNAL|0401|0003|PRIVATE|materials|containerId|stock/);
+ f.root().cartons.box.stock=2;assert.equal((await c.customerPlan()).instructions[0].capacity,1);
+ await a.approval.revoke(deviceEnrollmentKey('staff',f.staff.deviceId));
+ await assert.rejects(c.customerPlan(),{status:403});
+});

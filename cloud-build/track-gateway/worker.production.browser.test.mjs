@@ -15,9 +15,9 @@ function identity(uid,platform){
   return {uid,platform,deviceId,publicKey,sign:body=>sign('sha256',Buffer.from(body),platform==='browser'?{key:pair.privateKey,dsaEncoding:'ieee-p1363'}:pair.privateKey).toString('base64url')};
 }
 function fixture(){
-  const staff=identity('staff','browser'),admin=identity('admin','android');
+  const staff=identity('staff','browser'),admin=identity('admin','android'),customer=identity('customer','browser');
   const key=deviceEnrollmentKey(admin.uid,admin.deviceId);
-  let state={users:{admin:{active:true,role:'admin'},staff:{active:true,role:'employee'}},
+  let state={users:{admin:{active:true,role:'admin'},staff:{active:true,role:'employee'},customer:{active:true,role:'customer'}},
     cartons:{T:{id:'T',article:'400',kind:'container',name:'Testcontainer',stock:0}},
     containerTrack:{pilotDevices:{[key]:{uid:admin.uid,active:true,publicKey:admin.publicKey}}}},version=1,writes=0,initializations=0;
   const repository=createRestTrackRepository(async(path,opts)=>{
@@ -26,7 +26,7 @@ function fixture(){
     if(opts.headers['If-Match']!==String(version))return new Response(null,{status:412});
     state=JSON.parse(opts.body);version++;writes++;return new Response(null,{status:200});
   },{accessPilot:true,productionState:true});
-  const worker=createProductionWorker({createFirebase:()=>{initializations++;return {projectId:project,approvalRepository:repository,verifyIdToken:async uid=>{if(!['admin','staff'].includes(uid))throw Object.assign(Error(),{status:401});return {uid};}};}});
+  const worker=createProductionWorker({createFirebase:()=>{initializations++;return {projectId:project,approvalRepository:repository,verifyIdToken:async uid=>{if(!['admin','staff','customer'].includes(uid))throw Object.assign(Error(),{status:401});return {uid};}};}});
   const enabled={...locked,ZS_ANDROID_ACCESS:'enabled',ZS_BROWSER_ACCESS:'enabled'};
   function req(path,actor,message,signature,from=actor.platform==='browser'?origin:android,env=enabled){
     return worker.fetch(new Request(origin+path,{method:'POST',headers:{Origin:from,'Content-Type':'application/json',Authorization:'Bearer '+actor.uid},body:JSON.stringify({message,signature})}),env);
@@ -38,7 +38,7 @@ function fixture(){
   function prepare(actor,body,from,env){return req(actor.platform==='browser'?'/browser-warehouse':'/warehouse',actor,JSON.stringify({action:'prepare',body,browserId:actor.deviceId}),undefined,from,env);}
   function commit(actor,body,challenge,from,env){return req(actor.platform==='browser'?'/browser-warehouse':'/warehouse',actor,JSON.stringify({action:'commit',body,browserId:actor.deviceId,challengeId:challenge.challengeId}),actor.sign(actor.platform==='browser'?bookingProofBytes(challenge):androidBookingProofBytes(challenge,actor.uid)),from,env);}
   async function book(actor,body){const p=await prepare(actor,body);assert.equal(p.status,200);const c=await commit(actor,body,await p.json());assert.equal(c.status,200);return c.json();}
-  return {worker,staff,admin,approval,prepare,commit,book,req,enabled,get:()=>({state,writes,initializations})};
+  return {worker,staff,admin,customer,approval,prepare,commit,book,req,enabled,get:()=>({state,writes,initializations})};
 }
 test('browser route is unavailable by default and an independent browser flag cannot unlock Android',async()=>{
   const f=fixture();
@@ -76,4 +76,21 @@ test('same-origin enrolled browser shares the Android warehouse and cannot admin
   assert.equal((await f.commit(staff,body,issued)).status,403);
   assert.equal((await f.prepare(staff,list)).status,403);
   assert.equal(f.get().state.cartons.T.stock,1);
+});
+
+test('browser customers get only approved aggregate planning under both production gates',async()=>{
+ const f=fixture(),c=f.customer,a=f.admin;
+ const plan=()=>f.approval(c,'customer.plan');
+ assert.equal((await plan()).status,403);
+ assert.equal((await f.approval(c,'status',{publicKey:c.publicKey})).status,200);
+ assert.equal((await f.approval(c,'request',{platform:'browser',label:'Kunde',publicKey:c.publicKey})).status,200);
+ const list=await (await f.approval(a,'list')).json();
+ assert.equal((await f.approval(a,'approve',{requestId:list.requests[0].requestId})).status,200);
+ assert.deepEqual(await (await f.approval(c,'status')).json(),{status:'approved',role:'customer'});
+ assert.deepEqual(await (await plan()).json(),{instructions:[]});
+ assert.equal((await f.prepare(c,'{"type":"list"}')).status,403);
+ assert.equal((await f.approval(c,'list')).status,403);
+ assert.equal((await f.approval(c,'customer.plan',{},origin,{...f.enabled,ZS_BROWSER_ACCESS:'locked'})).status,403);
+ assert.equal((await f.approval(a,'revoke',{id:deviceEnrollmentKey(c.uid,c.deviceId)})).status,200);
+ assert.equal((await plan()).status,403);
 });

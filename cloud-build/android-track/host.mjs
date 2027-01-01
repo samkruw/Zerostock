@@ -63,17 +63,26 @@ window.startZeroStockTrack = function startZeroStockTrack(shell,production=null)
     window.zeroStockWarehouseArticle=androidWarehouseArticleClient(options);
     if(production)window.zeroStockWarehouseArchive=androidWarehouseArchiveClient(options);
     window.zeroStockWarehouseInstruction=androidWarehouseInstructionClient(options);
-    const read=androidWarehouseSnapshotClient(options);
+    const staffRead=androidWarehouseSnapshotClient(options);
+    const read=uid=>production&&shell.state().user?.role==='customer'
+      ?production.clients.customerPlan().then(plan=>({customer:true,plan}))
+      :staffRead(uid);
     window.zeroStockWarehouseDisplay=createWarehouseDisplay({read,
-      getSession:()=>({uid:getUser()?.uid,epoch:shell.epoch(),online:!document.hidden&&navigator.onLine&&shell.state().connected===true&&(!production||shell.state().productionDeviceApproved===true)&&['admin','employee'].includes(shell.state().user?.role)}),
-      publish:shell.showWarehouse,clear:shell.hideWarehouse});
+      getSession:()=>({uid:getUser()?.uid,epoch:shell.epoch(),online:!document.hidden&&navigator.onLine&&shell.state().connected===true&&(!production||shell.state().productionDeviceApproved===true)&&(production?['admin','employee','customer']:['admin','employee']).includes(shell.state().user?.role)}),
+      publish:snapshot=>{
+        if(production&&shell.state().user?.role==='customer'){
+          if(snapshot.customer===true&&typeof shell.showCustomerPlan==='function')shell.showCustomerPlan(snapshot.plan);
+          else shell.hideWarehouse('denied');
+        }else if(!snapshot.customer)shell.showWarehouse(snapshot);
+        else shell.hideWarehouse('denied');
+      },clear:shell.hideWarehouse});
     window.addEventListener('offline',()=>window.zeroStockWarehouseDisplay.stop());
     window.addEventListener('online',()=>window.zeroStockWarehouseDisplay.start());
     document.addEventListener('visibilitychange',()=>document.hidden?window.zeroStockWarehouseDisplay.stop():window.zeroStockWarehouseDisplay.start());
   }
   const gateway = production?production.clients.track:createGatewayClient({getUser,config});
   const approvalClient=production?production.clients.approval:createAndroidApprovalClient({getUser,config,platform,device});
-  let session, statusRevision=0;
+  let session, customerAccess, statusRevision=0;
   const planRef=document.getElementById('planRef');
   const planStatus=document.createElement('div');
   planStatus.hidden=true;
@@ -212,6 +221,15 @@ window.startZeroStockTrack = function startZeroStockTrack(shell,production=null)
     const eligible = !document.getElementById('appShell').classList.contains('locked') &&
       user?.uid && user.uid === getUser()?.uid && ['admin','employee'].includes(user.role);
     tabs.forEach(tab => { tab.hidden = !eligible; });
+    const customer=Boolean(production&&user?.role==='customer'&&user.active===true&&user.uid===getUser()?.uid&&!document.getElementById('appShell').classList.contains('locked'));
+    if(customerAccess&&(!customer||customerAccess.uid!==user.uid||customerAccess.epoch!==shell.epoch())){customerAccess.cleanup?.();customerAccess=null;}
+    if(customer&&!customerAccess){
+      const access={uid:user.uid,epoch:shell.epoch()};customerAccess=access;
+      const current=()=>customerAccess===access&&shell.epoch()===access.epoch&&getUser()?.uid===access.uid&&shell.state().user?.uid===access.uid&&shell.state().user?.role==='customer'&&shell.state().user.active===true&&!document.getElementById('appShell').classList.contains('locked');
+      access.cleanup=attachZeroStockDeviceAccess({client:approvalClient,getProfile:()=>current()?{uid:access.uid,role:'customer',active:true}:null,
+        device:{get approved(){return current()&&shell.state().productionDeviceApproved===true;},label:'Android',platform:'android'},
+        confirmRevoke:()=>false,checkOnMount:true,onApproved:async()=>{if(current())await production.session.refresh();}});
+    }
     if (!eligible) { dispose(); return; }
     if (session && (session.uid !== user.uid || session.epoch !== shell.epoch() || session.user.role !== user.role)) dispose();
     if (!session) {

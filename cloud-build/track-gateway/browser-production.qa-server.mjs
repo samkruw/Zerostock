@@ -9,7 +9,8 @@ import {deviceEnrollmentKey,approvalProofPayload} from './device-approval-servic
 const env={TRACK_PROJECT_ID:project,TRACK_DATABASE_URL:productionDatabaseURL,ZS_WORKER_ORIGIN:origin,ZS_ANDROID_ACCESS:'enabled',ZS_BROWSER_ACCESS:'enabled',TRACK_BROWSER_API_KEY:'AIzaTestOnlyAAAAAAAAAAAAAAAABC123'};
 const kp=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),pub=kp.publicKey.export({type:'spki',format:'der'}),deviceId=createHash('sha256').update(pub).digest('base64url');
 let state={cartons:{box:{id:'box',article:'001',name:'Karton',kind:'carton',stock:4},
-  container:{id:'container',article:'400',name:'Container',kind:'container',stock:0}},users:{admin:{role:'admin',active:true},staff:{role:'employee',active:true}},
+  container:{id:'container',article:'400',name:'Container',kind:'container',stock:0}},users:{admin:{role:'admin',active:true},staff:{role:'employee',active:true},customer:{role:'customer',active:true}},
+  instructions:{packing:{id:'packing',name:'Packing für Kunde',description:'Standard',version:'1.0',kind:'packing',active:true,materials:[{cartonId:'box',qty:2}]}},
   containerTrack:{pilotDevices:{[deviceEnrollmentKey('admin',deviceId)]:{uid:'admin',active:true,publicKey:pub.toString('base64url')}}}},revision=1;
 const repository=createRestTrackRepository(async(path,opts)=>{
   if(path!=='warehouseV6')throw Error('Unexpected database');
@@ -18,7 +19,7 @@ const repository=createRestTrackRepository(async(path,opts)=>{
   state=JSON.parse(opts.body);revision++;return new Response(null,{status:200});
 },{accessPilot:true,productionState:true});
 const worker=createProductionWorker({createFirebase:()=>({projectId:project,approvalRepository:repository,verifyIdToken:async uid=>{
-  if(uid!=='admin'&&uid!=='staff')throw Object.assign(Error(),{status:401});return {uid};
+  if(!['admin','staff','customer'].includes(uid))throw Object.assign(Error(),{status:401});return {uid};
 }})});
 async function admin(action,input={}){
   const message=JSON.stringify({action,input,deviceId,issuedAt:Date.now(),nonce:randomUUID()});

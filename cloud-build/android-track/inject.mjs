@@ -215,8 +215,16 @@ async function connectDb(user){
     S.users=result.users;renderUsers();
   }catch{if(current()){S.users=[];renderUsers();}}
 }
+function showProtectedCustomerPlan(plan){
+  if(S.user?.role!=='customer'||!S.productionDeviceApproved||!Array.isArray(plan?.instructions))return;
+  S.cartons=[];S.movements=[];S.instructions=plan.instructions;
+  S.customerSummary=Object.fromEntries(plan.instructions.map(i=>[i.id,{capacity:i.capacity}]));
+  S.waitForCartons=false;S.warehouseVisible=false;
+  const message=$('warehouseAccessStatus');if(message)message.hidden=true;
+  render();
+}
 function subscribe(){clearSubs();
-  if(S.productionDeviceApproved===true&&canWrite()){window.zeroStockWarehouseDisplay?.start();if(isAdmin())void refreshProtectedUsers();}
+  if(S.productionDeviceApproved===true&&(canWrite()||S.user?.role==='customer')){window.zeroStockWarehouseDisplay?.start();if(isAdmin())void refreshProtectedUsers();}
   else hideProtectedWarehouse('locked');
 }`);
     replaceRange('async function loadFirebaseModules()','async function handleAuthStateChange(user){',`async function loadFirebaseModules(){
@@ -250,7 +258,7 @@ if(window.Capacitor?.getPlatform?.()==='android'){
   window.zeroStockTrackRefresh=window.startZeroStockTrack({
     state:()=>S, epoch:()=>sessionEpoch, currentView, show, toast,
     ${warehouseStaging?'showWarehouse:showProtectedWarehouse,hideWarehouse:hideProtectedWarehouse,refreshWarehouse:()=>window.zeroStockWarehouseDisplay?.start(),':''}
-    ${productionHostCheck?'productionProfile:applyProductionHostProfile,productionLock:lockProductionHost,':''}
+    ${productionHostCheck?'productionProfile:applyProductionHostProfile,productionLock:lockProductionHost,showCustomerPlan:showProtectedCustomerPlan,':''}
     closeScanner:stopNativeScanner, bookReturn:bookTrackReturn, bookDelivery:bookTrackDelivery
   });
   window.zeroStockTrackRefresh();

@@ -17,7 +17,7 @@ const bundle=await build({entryPoints:[new URL('./production-host-entry.mjs',imp
       export function attachZeroStockDeviceAccess({client,onApproved}){bridge.approval=client;bridge.onApproved=onApproved;return ()=>{};}
     `}));
   }}]});
-function setup(){
+function setup(role='employee'){
   const project=productionHostCheckConfig.productionProjectId,origin=new URL(productionHostCheckConfig.endpoint).origin;
   const element=()=>({children:[],listeners:{},classList:{contains:()=>false},append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;},addEventListener(n,f){this.listeners[n]=f;},setAttribute(){},insertAdjacentElement(_,e){this.after=e;}});
   const nodes=Object.fromEntries(['appShell','containerTrackView','calculatePlan','planRef','planInstruction'].map(id=>[id,element()]));
@@ -28,9 +28,9 @@ function setup(){
   const subtle={digest:async(...args)=>{await new Promise(resolve=>setTimeout(resolve,15));return webcrypto.subtle.digest(...args);}};
   const fetch=async(url,init)=>{
     assert.equal(new URL(url).origin,origin);assert.equal(init.redirect,'error');bridge.calls.push(new URL(url).pathname);
-    if(url.endsWith('/session'))return Response.json({uid:'staff',role:'employee',name:'Demo',active:true});
+    if(url.endsWith('/session'))return Response.json({uid:'staff',role,name:'Demo',active:true});
     const {message}=JSON.parse(init.body);const data=JSON.parse(message);
-    if(url.endsWith('/device-approvals'))return Response.json({status:bridge.status});
+    if(url.endsWith('/device-approvals')){if(data.action==='customer.plan'){assert.equal(role,'customer');assert.equal(bridge.status,'approved');return Response.json({instructions:[{id:'P',name:'Packing',description:'',version:'1',kind:'packing',active:true,capacity:3}]});}return Response.json({status:bridge.status});}
     if(bridge.status!=='approved')return new Response(null,{status:403});
     if(url.endsWith('/track'))return Response.json(data.action==='authorize'?{uid:'staff',issuedAt:Date.now(),expiresAt:Date.now()+10000,permissions:{read:true,write:true,photos:true,export:true,import:true}}:{records:[],events:[]});
     assert.ok(url.endsWith('/warehouse'));
@@ -43,7 +43,7 @@ function setup(){
   const shell={state:()=>state,epoch:()=>1,currentView:()=> 'dashboard',show(){},toast(){},
     productionProfile(_user,p,approved){state.user=p;state.connected=approved;state.productionDeviceApproved=approved;refresh?.();if(approved)bridge.warehouseReady=window.zeroStockWarehouseDisplay.start();else window.zeroStockWarehouseDisplay.stop();},
     productionLock(){state.user=null;state.connected=false;state.productionDeviceApproved=false;window.zeroStockWarehouseDisplay?.stop();},
-    showWarehouse(snapshot){bridge.published++;state.cartons=snapshot.cartons;},hideWarehouse(){state.cartons=[];}};
+    showWarehouse(snapshot){bridge.published++;state.cartons=snapshot.cartons;},hideWarehouse(){state.cartons=[];state.plan=[];},showCustomerPlan(plan){state.plan=plan.instructions;bridge.customerPublished=true;}};
   refresh=window.startZeroStockTrack(shell);return {bridge,state,window,user,refresh};
 }
 test('actual source-only host entry selects native production plugin and guarded clients only after device approval',async()=>{
@@ -60,4 +60,19 @@ test('ordinary rehearsal host bundle never contains the production bridge regist
   const result=await build({entryPoints:[new URL('./host.mjs',import.meta.url).pathname],bundle:true,format:'iife',write:false,
     define:{__ZEROSTOCK_TRACK_CONFIG__:JSON.stringify({endpoint:'https://warehouse-staging.zerostock.invalid/track',warehouseStageProjectId:'demo-zerostock-device-approval',warehouseStaging:true})}});
   assert.doesNotMatch(result.outputFiles[0].text,/TrackProductionDevice|zerostock-v6-produktiv\.blackwhitereligion\.workers\.dev/);
+});
+
+test('customer host can request device approval and receives only aggregate plan, without loading Track or warehouse',async()=>{
+ const f=setup('customer');
+ await f.window.zeroStockProductionSession.start(f.user);
+ assert.equal(f.state.productionDeviceApproved,false);
+ assert.ok(f.bridge.approval);
+ assert.equal(f.bridge.calls.includes('/track'),false);
+ f.bridge.status='approved';await f.window.zeroStockProductionSession.refresh();await f.bridge.warehouseReady;
+ assert.equal(f.bridge.customerPublished,true);
+ assert.equal(f.state.plan[0].capacity,3);
+ assert.equal(f.bridge.calls.includes('/warehouse'),false);
+ assert.equal(f.bridge.calls.includes('/track'),false);
+ f.bridge.status='revoked';await f.window.zeroStockProductionSession.refresh();
+ assert.equal(f.state.plan.length,0);
 });

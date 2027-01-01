@@ -1,12 +1,13 @@
 import {createHash,randomInt,randomUUID,verify} from 'node:crypto';
 import {rehearsalProjectId} from '../android-track/warehouse-rehearsal.mjs';
 import {pilotPublicKey} from './pilot-device.mjs';
+import {customerPlan} from './customer-plan.mjs';
 import {fail,validId} from './policy.mjs';
 
 const domain='zerostock.device-approval.v1';
 const keyFormat=/^[A-Za-z0-9_-]{43}$/;
 const signatureFormat=/^[A-Za-z0-9_-]{86,108}$/;
-const actions=new Set(['request','status','list','approve','revoke','users.list','users.update','users.register']);
+const actions=new Set(['request','status','list','approve','revoke','users.list','users.update','users.register','customer.plan']);
 const requestMs=15*60*1000;
 const proofMs=90000;
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -14,7 +15,6 @@ export const deviceEnrollmentKey=(uid,deviceId)=>hash(uid+'\n'+deviceId);
 export const approvalProofPayload=(projectId,uid,idToken,message)=>JSON.stringify([domain,projectId,uid,idToken,message]);
 const own=(map,key)=>map&&Object.hasOwn(map,key)?map[key]:undefined;
 const staff=profile=>profile?.active===true&&['admin','employee'].includes(profile.role);
-const requireStaff=profile=>{if(!staff(profile))fail(403,'Kein aktives Mitarbeiterkonto.');};
 const requestView=(entry,profile)=>({requestId:entry.requestId,user:String(profile?.name||'Mitarbeiter').slice(0,100),
   label:entry.label,platform:entry.platform,code:entry.code,expiresAt:entry.expiresAt});
 const deviceView=(entry,profile)=>({id:deviceEnrollmentKey(entry.uid,entry.deviceId),user:String(profile?.name||'Mitarbeiter').slice(0,100),
@@ -45,8 +45,9 @@ function signatureIsValid(key,platform,payload,encoded){
 // The adapter verifies current Firebase identity and makes a single atomic
 // transaction across profiles, device approvals, audit and replay records.
 // No public route, live storage binding or bootstrap bypass is created here.
-export function createDeviceApprovalService({projectId,verifyIdToken,repository,now=Date.now,allowedPlatforms=['android','browser'],allowUnregisteredAndroidStatus=false,enableUserManagement=false,lookupProductionUser}){
+export function createDeviceApprovalService({projectId,verifyIdToken,repository,now=Date.now,allowedPlatforms=['android','browser'],allowUnregisteredAndroidStatus=false,enableUserManagement=false,enableCustomerPlanning=false,lookupProductionUser}){
   if(typeof projectId!=='string'||!/^[a-z][a-z0-9-]{4,62}$/.test(projectId))throw Error('Missing device approval project.');
+  const eligible=(profile,platform)=>staff(profile)||enableCustomerPlanning===true&&['android','browser'].includes(platform)&&profile?.active===true&&profile.role==='customer';
   return async function execute({idToken,message,signature,platform}){
     if(typeof idToken!=='string'||!idToken||idToken.length>16000||typeof message!=='string'||
       Buffer.byteLength(message)>4096||typeof signature!=='string'||!signatureFormat.test(signature))fail(400,'Ungültiger Gerätenachweis.');
@@ -55,7 +56,8 @@ export function createDeviceApprovalService({projectId,verifyIdToken,repository,
     const requestId=randomUUID(),code=String(randomInt(0,1000000)).padStart(6,'0');
     const payload=approvalProofPayload(projectId,uid,idToken,message);
     const outcome=await repository.transact(state=>{
-      const profile=own(state.users,uid);requireStaff(profile);
+      const profile=own(state.users,uid);if(!eligible(profile,platform))fail(403,'Kein aktives berechtigtes Konto.');
+      if(e.action==='customer.plan'&&(!enableCustomerPlanning||!['android','browser'].includes(platform)||profile.role!=='customer'||Object.keys(e.input).length))fail(403,'Planer nicht verfügbar.');
       state.devices??={};state.openDeviceRequests??={};state.deviceApprovalNonces??={};state.deviceApprovalAudit??={};
       const device=own(state.devices,enrollmentId),pending=own(state.openDeviceRequests,enrollmentId);
       const approvalStatus=device?.active===true?'approved':device?.active===false?'revoked':null;
@@ -85,13 +87,17 @@ export function createDeviceApprovalService({projectId,verifyIdToken,repository,
       nonces[nonceKey]={expiresAt:time+proofMs+10000,owner:executionId};
       for(const [k,v] of Object.entries(state.openDeviceRequests))if(v.expiresAt<=time)delete state.openDeviceRequests[k];
       if(e.action==='request'||e.action==='status'){
-        if(approvalStatus)return {status:approvalStatus};
+        if(approvalStatus)return {status:approvalStatus,...(approvalStatus==='approved'&&profile.role==='customer'?{role:'customer'}:{})};
         if(pending&&pending.expiresAt>time)return {status:'pending',code:pending.code,expiresAt:pending.expiresAt};
         if(e.action==='status')return {status:'not-requested'};
         const open=Object.values(state.openDeviceRequests);
         if(open.length>=300||open.filter(row=>row.uid===uid).length>=2)fail(429,'Zu viele offene Freigabeanfragen.');
         state.openDeviceRequests[enrollmentId]={...identity,requestId,code,expiresAt:time+requestMs};
         return {status:'pending',code,expiresAt:time+requestMs};
+      }
+      if(e.action==='customer.plan'){
+        if(approvalStatus!=='approved')fail(403,'Gerätefreigabe erforderlich.');
+        return customerPlan(state);
       }
       if(e.action==='users.register'){
         const {uid:targetUid,email,name,role,language}=e.input;
@@ -125,7 +131,7 @@ export function createDeviceApprovalService({projectId,verifyIdToken,repository,
       }
       if(e.action==='list'){
         const requests=Object.values(state.openDeviceRequests)
-          .filter(row=>staff(own(state.users,row.uid))).sort((a,b)=>a.expiresAt-b.expiresAt)
+          .filter(row=>eligible(own(state.users,row.uid),row.platform)).sort((a,b)=>a.expiresAt-b.expiresAt)
           .map(row=>requestView(row,own(state.users,row.uid)));
         const devices=Object.values(state.devices).filter(row=>row.active===true)
           .map(row=>deviceView(row,own(state.users,row.uid)));
@@ -137,7 +143,7 @@ export function createDeviceApprovalService({projectId,verifyIdToken,repository,
         const match=Object.entries(state.openDeviceRequests).find(([,row])=>row.requestId===targetRequest);
         if(!match)fail(409,'Freigabeanfrage nicht mehr offen.');
         const [targetId,target]=match;
-        requireStaff(own(state.users,target.uid));
+        if(!eligible(own(state.users,target.uid),target.platform))fail(403,'Kein aktives berechtigtes Konto.');
         if(targetId!==deviceEnrollmentKey(target.uid,target.deviceId)||own(state.devices,targetId))fail(409,'Gerät ist bereits erfasst.');
         if(Object.keys(state.devices).length>=500)fail(429,'Gerätelimit erreicht.');
         state.devices[targetId]={uid:target.uid,deviceId:target.deviceId,publicKey:target.publicKey,

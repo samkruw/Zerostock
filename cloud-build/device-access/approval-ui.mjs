@@ -76,7 +76,7 @@ export function mountDeviceRequest(root,{client,label,platform:devicePlatform,is
         timer=schedule(()=>run(false),Math.max(10,Math.min(pollMs,expiresAt-Date.now())));
       }else{
         code.textContent='';
-        if(r.status==='approved'){live.textContent='Gerät freigegeben.';onApproved();request.hidden=true;}
+        if(r.status==='approved'){live.textContent='Gerät freigegeben.';onApproved(r);request.hidden=true;}
         else if(r.status==='revoked'){live.textContent='Gerät gesperrt. Bitte Admin kontaktieren.';request.hidden=true;}
         else live.textContent='Keine offene Anfrage.';
       }

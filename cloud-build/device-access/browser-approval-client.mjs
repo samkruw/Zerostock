@@ -14,6 +14,6 @@ export function createBrowserApprovalClient({projectId,getUser,origin=location.o
     if(!r.ok)throw Error('Gerätefreigabe nicht verfügbar.');
     return r.json();
   }});
-  return {request:()=>client.request({label:'ZeroStock im Browser',platform:'browser'}),
+  return {customerPlan:()=>client.customerPlan(),request:()=>client.request({label:'ZeroStock im Browser',platform:'browser'}),
     status:async()=>client.status({publicKey:(await identity()).publicKey})};
 }
