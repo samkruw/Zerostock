@@ -100,3 +100,24 @@ test('browser customers get only approved aggregate planning under both producti
  assert.equal((await f.approval(a,'revoke',{id:deviceEnrollmentKey(c.uid,c.deviceId)})).status,200);
  assert.equal((await plan()).status,403);
 });
+test('approved browser admin can manage catalogue only; employee and wrong revision cannot alter it',async()=>{
+ const f=fixture(),b=f.staff,a=f.admin;
+ const pending=await (await f.approval(b,'request',{platform:'browser',label:'Büro',publicKey:b.publicKey})).json();
+ assert.equal(pending.status,'pending');await f.approval(a,'approve',{requestId:(await (await f.approval(a,'list')).json()).requests[0].requestId});
+ const create={type:'article',mode:'create',articleId:'001',article:'001',name:'Box',location:'TEST',kind:'carton',warn:2,min:1,externalRef:''};
+ assert.equal((await f.prepare(b,JSON.stringify(create))).status,403);
+ await f.approval(a,'users.update',{uid:'staff',role:'admin',expectedRole:'employee',expectedActive:true});
+ let result=await f.book(b,JSON.stringify(create));assert.equal(result.status,'article-saved');
+ const config={type:'instruction',mode:'create',id:'Packing',name:'Packing',description:'Demo',version:'1',active:true,kind:'packing',materials:[{cartonId:'001',qty:2}]};
+ assert.equal((await f.book(b,JSON.stringify(config))).status,'instruction-saved');
+ assert.equal((await f.book(b,JSON.stringify({...create,mode:'edit',expectedRevision:0,name:'Changed'}))).status,'article-conflict');
+ assert.equal((await f.book(b,JSON.stringify({...create,mode:'edit',expectedRevision:1,name:'Changed'}))).status,'article-saved');
+ const archive={type:'archive',articleId:'001',operationId:randomUUID(),expectedRevision:2};
+ assert.equal((await f.book(b,JSON.stringify(archive))).status,'archive-blocked');
+ await f.book(b,JSON.stringify({...create,articleId:'002',article:'002'}));
+ const safeArchive={type:'archive',articleId:'002',operationId:randomUUID(),expectedRevision:1};
+ assert.equal((await f.book(b,JSON.stringify(safeArchive))).status,'article-archived');
+ assert.equal((await f.book(b,JSON.stringify(safeArchive))).status,'article-archived');
+ assert.equal((await f.prepare(b,JSON.stringify({type:'opening',articleId:'001',operationId:randomUUID(),qty:1}))).status,400);
+ assert.equal((await f.approval(b,'list')).status,403);
+});

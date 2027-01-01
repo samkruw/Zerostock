@@ -35,8 +35,8 @@ try:
           auth.cb=cb; auth.currentUser=sessionStorage.fixtureAccount?userFor(sessionStorage.fixtureAccount):null; queueMicrotask(()=>cb(auth.currentUser));
         }
         export async function signInWithEmailAndPassword(auth,email,password){
-          if(!['test@example.invalid','customer@example.invalid'].includes(email)|| password!=='local-only')throw Error('Fixture identity mismatch');
-          const uid=email.startsWith('customer')?'customer':'staff';sessionStorage.fixtureAccount=uid;auth.currentUser=userFor(uid);auth.cb(auth.currentUser);
+          if(!['test@example.invalid','customer@example.invalid','admin@example.invalid'].includes(email)|| password!=='local-only')throw Error('Fixture identity mismatch');
+          const uid=email.startsWith('customer')?'customer':email.startsWith('admin')?'admin':'staff';sessionStorage.fixtureAccount=uid;auth.currentUser=userFor(uid);auth.cb(auth.currentUser);
         }
         export async function signOut(auth){sessionStorage.removeItem('fixtureAccount');auth.currentUser=null;auth.cb(null);}
         """
@@ -71,6 +71,11 @@ try:
         page.get_by_label("Menge", exact=True).fill("2")
         page.get_by_role("button", name="Buchung speichern").click()
         expect(page.locator("#warehouseStock")).to_have_text("6")
+        page.get_by_role("button", name="EN", exact=True).click()
+        expect(page.get_by_role("heading", name="Stock movement")).to_be_visible()
+        expect(page.locator("#warehouseStock")).to_have_text("6")
+        page.get_by_role("button", name="DE", exact=True).click()
+        expect(page.get_by_role("heading", name="Lagerbuchung")).to_be_visible()
         page.get_by_label("Artikel", exact=True).select_option("container")
         page.get_by_label("Seriennummern").fill("0003\n0401")
         page.get_by_role("button", name="Buchung speichern").click()
@@ -144,6 +149,37 @@ try:
         page.get_by_role("button", name="Freigabe erneut prüfen").click()
         expect(page.get_by_text("Gerät gesperrt. Bitte Admin kontaktieren.")).to_be_visible()
         expect(page.locator("#customerPanel")).to_be_hidden()
+        # A separately approved browser admin can manage master data, but
+        # customer and staff sessions never see the controls.
+        page.get_by_role("button", name="Abmelden").click()
+        page.get_by_label("E-Mail").fill("admin@example.invalid")
+        page.get_by_label("Passwort").fill("local-only")
+        page.get_by_role("button", name="Anmelden").click()
+        page.get_by_text("Keine offene Anfrage.").wait_for()
+        page.get_by_role("button", name="Freigabe anfragen").click()
+        expect(page.get_by_text("Warte auf Freigabe.")).to_be_visible()
+        pending = admin("list")["requests"][0]
+        admin("approve", {"requestId": pending["requestId"]})
+        expect(page.locator("#warehousePanel")).to_be_visible(timeout=10000)
+        page.locator('[data-web-view="stock"]').click()
+        expect(page.locator("#webAddArticle")).to_be_visible()
+        page.locator("#webAddArticle").click()
+        page.locator("#webArticleNumber").fill("0099")
+        page.locator("#webArticleName").fill("Neuer Testartikel")
+        page.locator("#webArticleLocation").fill("TEST")
+        page.locator("#webArticleWarn").fill("1")
+        page.locator("#webCatalogSave").click()
+        expect(page.locator("#webCatalogDialog")).to_be_hidden()
+        expect(page.locator("#webStockRows")).to_contain_text("0099")
+        page.locator('[data-web-view="config"]').click()
+        page.locator("#webAddInstruction").click()
+        page.locator("#webInstructionName").fill("Test-Packing")
+        page.locator("#webMaterialRows select").select_option("0099")
+        page.locator("#webCatalogSave").click()
+        expect(page.locator("#webCatalogDialog")).to_be_hidden()
+        expect(page.locator("#webConfigRows")).to_contain_text("Test-Packing")
+        page.locator('[data-web-view="exports"]').click()
+        expect(page.locator('[data-export="backup"]')).to_be_visible()
         assert not issues, issues
         browser.close()
     print("Chromium: Anmeldung, Anfrage, Prüfcode, Reload, Freigabe, erneuter Login, Sperre und geschützte Lagerbuchung bestätigt (synthetische Daten, lokaler Worker).")

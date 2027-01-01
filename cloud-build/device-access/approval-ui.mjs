@@ -4,11 +4,11 @@ function element(doc,tag,text){
   return node;
 }
 function header(doc,root,title,hint){
-  const titleNode=element(doc,'h2',title);
+  const titleNode=element(doc,'h2',title),hintNode=element(doc,'p',hint);
   const live=element(doc,'p');live.setAttribute('role','status');
   const content=element(doc,'div');content.className='device-approval-content';
-  root.replaceChildren(titleNode,element(doc,'p',hint),live,content);
-  return {live,content};
+  root.replaceChildren(titleNode,hintNode,live,content);
+  return {live,content,titleNode,hintNode};
 }
 function button(doc,parent,text,action,primary=false){
   const b=element(doc,'button',text);b.type='button';b.className=primary?'btn primary':'btn';
@@ -57,11 +57,15 @@ export function mountAdminDevices(root,{client,confirmRevoke}){
   const ready=run();
   return {ready,dispose(){disposed=true;root.replaceChildren();}};
 }
-export function mountDeviceRequest(root,{client,label,platform:devicePlatform,isCurrent=()=>true,onApproved=()=>{},pollMs=5000,checkOnMount=false,schedule=setTimeout,cancel=clearTimeout}){
-  const doc=root.ownerDocument,{live,content}=header(doc,root,'Gerät freigeben','Bitte einen Admin, das neue Gerät in ZeroStock freizugeben.');
-  let disposed=false,busy=false,timer,expiresAt=0;
-  const request=button(doc,content,'Freigabe anfragen',()=>run(true),true);
+export function mountDeviceRequest(root,{client,label,platform:devicePlatform,isCurrent=()=>true,onApproved=()=>{},pollMs=5000,checkOnMount=false,schedule=setTimeout,cancel=clearTimeout,translate=v=>v}){
+  const doc=root.ownerDocument,{live,content,titleNode,hintNode}=header(doc,root,translate('Gerät freigeben'),translate('Bitte einen Admin, das neue Gerät in ZeroStock freizugeben.'));
+  let disposed=false,busy=false,timer,expiresAt=0,lastText='',lastCode='';
+  const request=button(doc,content,translate('Freigabe anfragen'),()=>run(true),true);
   const code=element(doc,'strong');content.append(code);
+  const setLive=value=>{lastText=value;live.textContent=translate(value);};
+  const setCode=value=>{lastCode=value;code.textContent=value?translate('Prüfcode')+' '+value:'';};
+  const updateLanguage=()=>{titleNode.textContent=translate('Gerät freigeben');hintNode.textContent=translate('Bitte einen Admin, das neue Gerät in ZeroStock freizugeben.');request.textContent=translate('Freigabe anfragen');setLive(lastText);setCode(lastCode);};
+  doc.defaultView?.addEventListener('zerostock-language',updateLanguage);
   function stop(){cancel(timer);timer=undefined;}
   async function run(submit){
     if(disposed||busy||!isCurrent())return;
@@ -71,26 +75,26 @@ export function mountDeviceRequest(root,{client,label,platform:devicePlatform,is
       if(disposed||!isCurrent())return;
       expiresAt=r.expiresAt||0;
       if(r.status==='pending'){
-        live.textContent='Warte auf Freigabe.';
-        code.textContent='Prüfcode '+r.code;
+        setLive('Warte auf Freigabe.');
+        setCode(r.code);
         timer=schedule(()=>run(false),Math.max(10,Math.min(pollMs,expiresAt-Date.now())));
       }else{
-        code.textContent='';
-        if(r.status==='approved'){live.textContent='Gerät freigegeben.';onApproved(r);request.hidden=true;}
-        else if(r.status==='revoked'){live.textContent='Gerät gesperrt. Bitte Admin kontaktieren.';request.hidden=true;}
-        else live.textContent='Keine offene Anfrage.';
+        setCode('');
+        if(r.status==='approved'){setLive('Gerät freigegeben.');onApproved(r);request.hidden=true;}
+        else if(r.status==='revoked'){setLive('Gerät gesperrt. Bitte Admin kontaktieren.');request.hidden=true;}
+        else setLive('Keine offene Anfrage.');
       }
     }catch{
       if(!disposed&&isCurrent()){
         if(!submit&&expiresAt>Date.now()){
-          live.textContent='Verbindung wird erneut geprüft.';
+          setLive('Verbindung wird erneut geprüft.');
           timer=schedule(()=>run(false),pollMs);
-        }else{code.textContent='';live.textContent='Freigabe konnte nicht geprüft werden. Bitte erneut versuchen.';}
+        }else{setCode('');setLive('Freigabe konnte nicht geprüft werden. Bitte erneut versuchen.');}
       }
     }finally{busy=false;if(!disposed)request.disabled=Boolean(timer);}
   }
   const ready=checkOnMount?run(false):Promise.resolve();
-  return {ready,dispose(){disposed=true;stop();root.replaceChildren();}};
+  return {ready,dispose(){disposed=true;stop();doc.defaultView?.removeEventListener('zerostock-language',updateLanguage);root.replaceChildren();}};
 }
 
 // App adapter: mount on the existing ZeroStock "Mehr" page after a configured

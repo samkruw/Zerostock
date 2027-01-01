@@ -30,3 +30,10 @@
  body:has(#webLabelDialog[open]) #webLabelDialog{position:static;display:block!important;max-width:100%;width:100%;box-shadow:none;border:0;margin:0}
  #webLabelDialog button{display:none!important}
 }
+
+.webCatalog{width:min(94vw,660px);max-height:90vh;border:1px solid var(--line);border-radius:var(--radius);padding:0;color:var(--txt)}
+.webCatalog::backdrop{background:#102d29aa}
+.webCatalog .formgrid{gap:12px}
+.webMaterialRow{display:grid;grid-template-columns:1fr 90px 44px;gap:8px;margin-top:8px;align-items:center}
+
+.webLanguage{position:fixed;z-index:421;top:14px;right:126px}.webLanguage button{min-width:35px;min-height:38px}@media(max-width:980px){.webLanguage{top:8px;right:114px}}

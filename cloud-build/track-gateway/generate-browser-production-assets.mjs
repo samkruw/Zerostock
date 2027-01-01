@@ -1,6 +1,7 @@
 import {readFile,writeFile} from 'node:fs/promises';
-const files=['browser-production.html','browser-customer-plan.mjs','browser-production.mjs','browser-workspace.mjs','browser-workspace-model.mjs','browser-workspace.css','browser-service-worker.mjs','browser-approval-client.mjs','browser-identity.mjs','browser-stock-client.mjs','browser-warehouse-staging.mjs','approval-client.mjs','approval-ui.mjs','qrcode.min.js','qrcode-LICENSE.txt'];
+const files=['browser-production.html','browser-customer-plan.mjs','browser-production.mjs','browser-workspace.mjs','browser-i18n.mjs','browser-catalog.mjs','browser-workspace-model.mjs','browser-workspace.css','browser-service-worker.mjs','browser-approval-client.mjs','browser-identity.mjs','browser-stock-client.mjs','browser-warehouse-staging.mjs','approval-client.mjs','approval-ui.mjs','qrcode.min.js','qrcode-LICENSE.txt'];
 const assets=Object.fromEntries(await Promise.all(files.map(async file=>[file,await readFile(new URL('../device-access/'+file,import.meta.url),'utf8')])));
+assets['browser-catalog.mjs']=assets['browser-catalog.mjs'].replace("'../overrides/src/articles.mjs'","'./articles.mjs'");
 assets['browser-workspace-model.mjs']=assets['browser-workspace-model.mjs'].replace("'../overrides/src/articles.mjs'","'./articles.mjs'");
 for(const file of ['articles.mjs','container-serials.mjs'])assets[file]=await readFile(new URL('../overrides/src/'+file,import.meta.url),'utf8');
 assets['workspace.css']=await readFile(new URL('../ui/workspace.css',import.meta.url),'utf8');

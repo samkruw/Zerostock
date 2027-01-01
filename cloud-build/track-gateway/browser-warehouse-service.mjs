@@ -13,22 +13,22 @@ const cartonKey=v=>typeof v==='string'&&uidKey.test(v)&&!['__proto__','prototype
 // A physical label can contain 120 UTF-16 code units. Its UTF-8 hex key can
 // be longer than an article ID; do not drop valid units from the projection.
 const containerUnitKey=v=>typeof v==='string'&&/^s(?:[a-f0-9]{2}){1,360}$/.test(v);
-function parse(body,platform,allowBrowserSnapshot=false){
+function parse(body,platform,allowBrowserSnapshot=false,allowBrowserCatalog=false){
   let value;
   if(typeof body!=='string'||Buffer.byteLength(body)>4096)fail(400,'Ungültige Lagerbuchung.');
   try{value=JSON.parse(body);}catch{fail(400,'Ungültige Lagerbuchung.');}
   if(!value||typeof value!=='object'||Array.isArray(value))fail(400,'Ungültige Lagerbuchung.');
   const {type,articleId,operationId,qty,serialNumbers,reason,note,partner,reference,serialOrigins,expectedArticle,clientTs,externalRef,articleKind:expectedKind}=value;
-  const native=platform==='android';
+  const native=platform==='android',catalog=native||allowBrowserCatalog;
   if((native||allowBrowserSnapshot)&&type==='snapshot'&&Object.keys(value).length===1)return {type};
-  if(native&&type==='archive'){
+  if(catalog&&type==='archive'){
     const {expectedRevision}=value;
     if(Object.keys(value).length!==4||!Object.keys(value).every(k=>['type','articleId','operationId','expectedRevision'].includes(k))||
        !cartonKey(articleId)||typeof operationId!=='string'||!uuid.test(operationId)||!Number.isSafeInteger(expectedRevision)||expectedRevision<0)
       fail(400,'Ungültige Archivierung.');
     return {type,articleId,operationId,expectedRevision};
   }
-  if(native&&type==='instruction'){
+  if(catalog&&type==='instruction'){
     const {id,mode,name,description,version,active,kind,materials,containerId,expectedRevision}=value;
     const fields=['type','id','mode','name','description','version','active','kind','materials','containerId','expectedRevision'];
     if(Object.keys(value).some(k=>!fields.includes(k))||!cartonKey(id)||!['create','edit'].includes(mode)||
@@ -42,7 +42,7 @@ function parse(body,platform,allowBrowserSnapshot=false){
     return {type,mode,expectedRevision,data:{id,name,description,version,active,kind,materials,
       ...(kind==='container'?{containerId}:{})}};
   }
-  if(native&&type==='article'){
+  if(catalog&&type==='article'){
     const fields=['type','articleId','mode','article','name','location','kind','warn','min','externalRef','expectedRevision'];
     if(Object.keys(value).some(k=>!fields.includes(k))||!cartonKey(articleId)||!['create','edit'].includes(value.mode)||!['carton','plate','container'].includes(value.kind)||
        !strictText(value.article,120)||!strictText(value.name,200)||!strictText(value.location,120)||
@@ -91,6 +91,7 @@ function usable(id,a){
     strictText(a.name,200)&&Number.isSafeInteger(a.stock)&&a.stock>=0;
 }
 function prepare(state,command,actorUid,user){
+  if(['archive','article','instruction','opening'].includes(command.type)&&user.role!=='admin')fail(403,'Nur freigegebene Admin-Geräte.');
   if(command.type==='track')return prepareTrackMovement(state,command,actorUid,user);
   if(command.type==='list'||command.type==='opening'||!Array.isArray(command.serialNumbers))return null;
   const a=own(state.cartons,command.articleId);
@@ -269,7 +270,7 @@ function openingStock(state,{command,body,actorUid,user,time}){
 }
 
 export function createStagedWarehouseService(options){
-  return createBrowserStockService({...options,operation:(body,platform)=>parse(body,platform,options.allowBrowserSnapshot===true&&platform==='browser'),stateFor:state=>state.warehouse??={},prepare,apply:(state,args)=>{
+  return createBrowserStockService({...options,operation:(body,platform)=>parse(body,platform,options.allowBrowserSnapshot===true&&platform==='browser',options.allowBrowserCatalog===true&&platform==='browser'),stateFor:state=>state.warehouse??={},prepare,apply:(state,args)=>{
     const archiveActive=args.command.type==='archive'&&own(state.cartons,args.command.articleId)?.active!==false;
     const value=apply(state,args);
     if(state.warehouseVersion&&(['booked','article-saved','instruction-saved'].includes(value.status)||archiveActive&&value.status==='article-archived'))

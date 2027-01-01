@@ -26,7 +26,7 @@
     <noscript>Für ZeroStock ist JavaScript erforderlich.</noscript>
   </div>
 </div></div>
-<div id="session" class="webAccount" hidden><button id="logout" class="btn" type="button">Abmelden</button></div>
+<div class="webLanguage lang" aria-label="Sprache"><button type="button" data-web-lang="de" class="active">DE</button><button type="button" data-web-lang="en">EN</button></div><div id="session" class="webAccount" hidden><button id="logout" class="btn" type="button">Abmelden</button></div>
 <section id="approved" hidden>
   <div id="warehousePanel" class="app" hidden>
     <aside><div class="brand"><span class="brandMark" aria-hidden="true"></span><b class="wordmark">Zero<span>Stock</span></b></div>
@@ -63,15 +63,15 @@
           </form>
         </div><div class="panel"><div class="ph"><div><h3>Letzte Bewegungen</h3><small>Aus dem Buchungsjournal</small></div></div><div class="body" id="webRecent"></div></div></div>
       </section>
-      <section class="view" data-web-panel="stock"><div class="panel"><div class="ph"><div><h3>Artikelbestand</h3><small>Kartons, Plates und Container</small></div><label class="searchField"><span class="icon" data-icon="cartons"></span><input id="webSearch" type="search" placeholder="Artikel, Lagerplatz, Seriennummer" aria-label="Bestand suchen"></label></div>
+      <section class="view" data-web-panel="stock"><div class="panel"><div class="ph"><div><h3>Artikelbestand</h3><small>Kartons, Plates und Container</small></div><button id="webAddArticle" class="btn primary" type="button" data-web-admin hidden>+ Artikel</button><label class="searchField"><span class="icon" data-icon="cartons"></span><input id="webSearch" type="search" placeholder="Artikel, Lagerplatz, Seriennummer" aria-label="Bestand suchen"></label></div>
       <div class="tablewrap"><table><thead><tr><th>Artikel</th><th>Bezeichnung</th><th>Lagerplatz</th><th>Bestand</th><th>Status</th><th>Aktion</th></tr></thead><tbody id="webStockRows"></tbody></table></div></div>
       <div class="panel webGap"><div class="ph"><h3>Seriennummern</h3><small id="webSerialTitle">Container auswählen</small></div><div class="body" id="webSerialRows"></div></div></section>
       <section class="view" data-web-panel="scan"><div class="panel"><div class="ph"><h3>Regalschild / Container scannen</h3></div><div class="body"><div class="actions"><button id="webCameraStart" type="button" class="btn primary">Kamera öffnen</button><button id="webCameraStop" type="button" class="btn">Kamera schliessen</button></div><video id="webVideo" playsinline muted hidden></video><p class="note" id="webScanNotice" role="status">Alternativ die Artikel- oder Seriennummer eingeben.</p><form id="webScanForm" class="formgrid"><label class="full">Code<input id="webScanCode" maxlength="256" required></label><button type="submit" class="btn primary">Suchen</button></form><div id="webScanResults" class="body"></div></div></div></section>
-      <section class="view" data-web-panel="config"><div class="panel"><div class="ph"><div><h3>Konfigurationen</h3><small>Aktive und inaktive Packing-/Container-Konfigurationen</small></div></div><div id="webConfigRows" class="body"></div></div></section>
+      <section class="view" data-web-panel="config"><div class="panel"><div class="ph"><div><h3>Konfigurationen</h3><small>Aktive und inaktive Packing-/Container-Konfigurationen</small></div><button id="webAddInstruction" class="btn primary" type="button" data-web-admin hidden>+ Konfiguration</button></div><div id="webConfigRows" class="body"></div></div></section>
       <section class="view" data-web-panel="planner"><div class="panel"><div class="ph"><h3>Packing Planner</h3></div><div class="body formgrid"><label>Konfiguration<select id="webInstruction"></select></label><label>Anzahl<input id="webPlanQty" type="number" min="1" step="1" value="1"></label><label class="full">Auftrag / Referenz<input id="webPlanRef" maxlength="200"></label><div id="webPlanResult" class="full" aria-live="polite"></div></div></div></section>
       <section class="view" data-web-panel="journal"><div class="panel"><div class="ph"><div><h3>Buchungsjournal</h3><small>Letzte 200 bestätigte Bewegungen</small></div><label class="searchField"><input id="webJournalSearch" type="search" placeholder="Artikel oder Referenz suchen" aria-label="Bewegungen suchen"></label></div><div class="tablewrap"><table><thead><tr><th>Zeit</th><th>Artikel / Serien</th><th>Art</th><th>Menge</th><th>Bestand danach</th><th>Referenz</th><th>Benutzer</th></tr></thead><tbody id="webJournalRows"></tbody></table></div></div></section>
       <section class="view" data-web-panel="tasks"><div class="panel"><div class="ph"><h3>Bestandswarnungen</h3></div><div class="body" id="webTasks"></div><p class="note body">Manuelle Lieferungs-/Retourenaufgaben und Fotos bleiben in der Android-App lokal.</p></div></section>
-      <section class="view" data-web-panel="exports"><div class="panel"><div class="ph"><h3>Lokaler Export</h3></div><div class="body"><div class="actions"><button type="button" data-export="stock" class="btn">Bestand CSV</button><button type="button" data-export="serials" class="btn">Serien CSV</button><button type="button" data-export="moves" class="btn">Bewegungen CSV</button><button type="button" data-export="excel" class="btn primary">Excel (alle Tabellen)</button></div><p class="note">Geladene Daten; kein Cloud-Upload. Excel führt Artikel- und Seriennummern als Text. Journal: maximal die letzten 200 geladenen Bewegungen.</p></div></div></section>
+      <section class="view" data-web-panel="exports"><div class="panel"><div class="ph"><h3>Lokaler Export</h3></div><div class="body"><div class="actions"><button type="button" data-export="stock" class="btn">Bestand CSV</button><button type="button" data-export="serials" class="btn">Serien CSV</button><button type="button" data-export="moves" class="btn">Bewegungen CSV</button><button type="button" data-export="excel" class="btn primary">Excel (alle Tabellen)</button><button type="button" data-export="backup" class="btn" data-web-admin hidden>Snapshot-Sicherung JSON</button></div><p class="note">Geladene Daten; kein Cloud-Upload. Excel führt Artikel- und Seriennummern als Text. Journal: maximal die letzten 200 geladenen Bewegungen.</p></div></div></section>
     </main>
   </div>
   <section id="customerPanel" class="panel webCustomer" hidden>
@@ -89,6 +89,28 @@
   <div class="body"><h2 id="webLabelTitle"></h2><p id="webLabelName"></p><p id="webLabelLocation" class="note"></p><div id="webLabelQR"></div><code id="webLabelCode"></code>
     <div class="actions webGap"><button type="button" class="btn primary" id="webLabelPrint">Drucken</button><button type="button" class="btn" id="webLabelDownload">QR herunterladen</button></div>
   </div>
+</dialog>
+<dialog id="webCatalogDialog" class="panel webCatalog">
+  <div class="ph"><h3 id="webCatalogTitle">Stammdaten</h3><button class="btn" type="button" id="webCatalogClose">Schliessen</button></div>
+  <form id="webCatalogForm" class="body">
+    <div id="webArticleFields" class="formgrid" hidden>
+      <label>Artikelnummer<input id="webArticleNumber" maxlength="120"></label>
+      <label>Artikelart<select id="webArticleKind"><option value="carton">Karton</option><option value="plate">Plate</option><option value="container">Container</option></select></label>
+      <label class="full">Bezeichnung<input id="webArticleName" maxlength="200"></label>
+      <label>Lagerplatz<input id="webArticleLocation" maxlength="120"></label><label>Externe Referenz<input id="webArticleExternal" maxlength="120"></label>
+      <label>Mindestbestand<input id="webArticleMin" type="number" min="0" step="1" value="0"></label><label>Warnbestand<input id="webArticleWarn" type="number" min="0" step="1" value="0"></label>
+      <p class="note full">Neue Artikel beginnen bei null. Bestand wird separat gebucht.</p>
+    </div>
+    <div id="webInstructionFields" class="formgrid" hidden>
+      <label class="full">Name<input id="webInstructionName" maxlength="200"></label><label>Art<select id="webInstructionKind"><option value="packing">Packing</option><option value="container">Container</option></select></label>
+      <label>Version<input id="webInstructionVersion" maxlength="80" value="1.0"></label><label class="full">Beschreibung<input id="webInstructionDescription" maxlength="1000"></label>
+      <label class="full" id="webContainerChoice" hidden>Container<select id="webContainerTarget"></select></label>
+      <label class="full"><input id="webInstructionActive" type="checkbox" checked> Aktiv</label>
+      <div class="full" id="webMaterialRows"></div><button type="button" class="btn" id="webMaterialAdd">+ Material</button>
+    </div>
+    <p id="webCatalogNotice" class="note" role="status"></p>
+    <div class="actions webGap"><button class="btn primary" id="webCatalogSave" type="submit">Speichern</button><button id="webCatalogArchive" type="button" class="btn red" hidden>Archivieren</button></div>
+  </form>
 </dialog>
 <script defer src="/browser/qrcode.min.js"></script>
 <script type="module" src="/browser/browser-production.mjs"></script>
