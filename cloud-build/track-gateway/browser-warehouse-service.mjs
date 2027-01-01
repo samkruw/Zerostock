@@ -21,6 +21,13 @@ function parse(body,platform){
   const {type,articleId,operationId,qty,serialNumbers,reason,note,partner,reference,serialOrigins,expectedArticle,clientTs,externalRef,articleKind:expectedKind}=value;
   const native=platform==='android';
   if(native&&type==='snapshot'&&Object.keys(value).length===1)return {type};
+  if(native&&type==='archive'){
+    const {expectedRevision}=value;
+    if(Object.keys(value).length!==4||!Object.keys(value).every(k=>['type','articleId','operationId','expectedRevision'].includes(k))||
+       !cartonKey(articleId)||typeof operationId!=='string'||!uuid.test(operationId)||!Number.isSafeInteger(expectedRevision)||expectedRevision<0)
+      fail(400,'Ungültige Archivierung.');
+    return {type,articleId,operationId,expectedRevision};
+  }
   if(native&&type==='instruction'){
     const {id,mode,name,description,version,active,kind,materials,containerId,expectedRevision}=value;
     const fields=['type','id','mode','name','description','version','active','kind','materials','containerId','expectedRevision'];
@@ -116,6 +123,31 @@ function androidSnapshot(state){
 }
 function apply(state,{command,body,actorUid,user,time,scope,platform}){
   if(platform==='android'&&command.type==='snapshot')return androidSnapshot(state);
+  if(command.type==='archive'){
+    if(user.role!=='admin')fail(403,'Nur Admins können Artikel archivieren.');
+    const {articleId,operationId,expectedRevision}=command,article=own(state.cartons,articleId);
+    const revision=article?.catalogRevision??0;
+    if(article?.active===false&&article.archive?.operationId===operationId&&article.archive?.actorUid===actorUid&&
+       article.archive?.previousRevision===expectedRevision&&revision===expectedRevision+1)
+      return {status:'article-archived',articleId,catalogRevision:revision};
+    if(!usable(articleId,article))return {status:'missing'};
+    if(!Number.isSafeInteger(revision+1)||revision<0||revision!==expectedRevision)return {status:'article-conflict'};
+    if(article.stock!==0||Object.keys(article.containerUnits||{}).length||article.serialStock>0||
+       Object.values(state.instructions||{}).some(i=>i?.containerId===articleId||!Array.isArray(i?.materials)||i.materials.some(m=>m?.cartonId===articleId))||
+       Object.keys(article._zsApplied||{}).some(id=>own(state.movements,id)?.cartonId!==articleId))return {status:'archive-blocked'};
+    // Retain zero-stock containers needed by a planned/unfinished Track job.
+    if(articleKind(article)==='container'){
+      for(const record of Object.values(state.track?.records||{})){
+        if(record?.kind!=='job')continue;
+        let job;try{job=JSON.parse(record.bodyJSON);}catch{return {status:'archive-blocked'};}
+        if(!Array.isArray(job?.containers)||job.containers.some(c=>c?.cartonId===articleId||(!c?.cartonId&&c?.type===article.article)))
+          return {status:'archive-blocked'};
+      }
+    }
+    state.cartons[articleId]={...article,active:false,catalogRevision:revision+1,updatedAt:time,
+      archive:{operationId,actorUid,previousRevision:revision,at:time}};
+    return {status:'article-archived',articleId,catalogRevision:revision+1};
+  }
   if(command.type==='instruction'){
     if(user.role!=='admin')fail(403,'Nur Admins können Konfigurationen verwalten.');
     const {mode,data,expectedRevision}=command;

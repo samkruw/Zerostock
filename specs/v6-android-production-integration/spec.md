@@ -23,7 +23,7 @@ Die neue, getrennte `production-host-entry.mjs` bindet bestehende native App-Obe
 - [x] Session-Controller akzeptiert aktuelles Konto und sperrt bei Gerätewiderruf, Offline-Zustand oder alter Antwort.
 - [x] Geschützter Host lädt keine direkten Firebase-Profil-/Lager-Abonnements, entfernt die alte REST-Token-in-URL-Profilabfrage und exponiert keine RTDB-Funktionen an die Shell.
 - [x] Host-Entry verbindet native Plugin-Schnittstelle, Lageranzeige, Buchungen, Geräteanfragen und lokalen Track-Store; synthetischer Host-Test prüft die Abfolge. Alte Rehearsal-Bundles bleiben isoliert.
-- [ ] Noch nicht vollständig angebunden: Benutzerverwaltung (Liste/Rollen/Aktivstatus und kontrollierte Neuanlage), Kundenplaner-Ansicht, Artikel-/Konfigurations-Löschen/Archivieren, native Offline-Lager-Queue und lokale Aufgaben (manuelle Einträge/Sync-Aufgaben), Datenübernahme, Erstadmin-Dialog. Die reine Source-Check-Hülle verhindert absichtlich das Erzeugen verwaister neuer Firebase-Konten. Diese Hülle ist kein auslieferbarer Ersatz.
+- [ ] Noch nicht vollständig angebunden: Kundenplaner-Ansicht, Artikelarchivierung, native Offline-Lager-Queue und lokale Aufgaben (manuelle Einträge/Sync-Aufgaben), Datenübernahme, Erstadmin-Dialog. Die reine Source-Check-Hülle verhindert absichtlich das Erzeugen verwaister neuer Firebase-Konten. Diese Hülle ist kein auslieferbarer Ersatz.
 - [ ] Echte Firebase-Anmeldung, Registrierung der geprüften Native-Bridge in einem korrekt signierten Kandidaten, echte Geräteprüfung und vollständige Funktionsparität.
 
 Lokaler Stand: 186 Tests grün, Source-only Shell gebaut und Inline-JS syntaktisch geprüft. CI für Source-Check vorgesehen. Keine Kosten und kein Livezugriff.
@@ -33,3 +33,11 @@ Lokaler Stand: 186 Tests grün, Source-only Shell gebaut und Inline-JS syntaktis
 - [x] Neue Profile werden erst nach unabhängiger Firebase-UID/E-Mail-Prüfung mit Viewer-Scope und erneuter atomarer Admin-/Geräteprüfung gespeichert. Wiederholung ist idempotent. Keine Gerätefreigabe durch Registrierung.
 - [x] Android-Host nutzt signierte Clients für die bestehende Benutzerübersicht und die Benutzeranlage. Bei temporärem Profilfehler bleibt die UID im verschlüsselten lokalen Speicher; kein zweites Anlegen oder Mail vor Profilbestätigung. Unklare Firebase-Kontoanlage blockiert statt blind zu wiederholen.
 - [ ] Reale Firebase-Erstellung und Einrichtungs-Mail in einer separat genehmigten Testumgebung abnehmen; unklare Kontoanlage mit verlorenem UID-Ergebnis erfordert kontrollierten Operator-Abgleich. Keine Änderung der bestehenden Viewer-Rechte, kein echter Mailversand in dieser Prüfung.
+
+
+## Geschützte Artikelarchivierung (01.01.2027)
+- [x] Die alte Löschen-Funktion wird ausschliesslich im Produktions-Host-Kandidaten durch bestätigte Archivierung ersetzt; bestehende Konfigurationen bleiben wie bisher über Aktivstatus deaktivierbar. Keine echte Löschung.
+- [x] Nur freigegebene Android-Admins, erwartete Artikelrevision, genau null Bestand, keine Serienlebenszyklen, keine ungelösten Buchungsmarker, keine Konfigurationsreferenz (auch inaktiver Konfigurationen) oder Track-Referenz. Wiederholung derselben Anfrage liefert dieselbe Bestätigung; Artikel-ID und Journal bleiben erhalten.
+- [x] Lokale HTTP- und Host-Sourcetests mit synthetischen Artikeln, verlorenem Antwortpaket, widerrufenem Gerät, falscher Plattform und nicht vorhandenen Referenzen. Keine Produktivdatenänderung.
+- [ ] Archivwiederherstellung und grössere Bestandsgrenzen separat spezifizieren; bestehender Snapshot begrenzt weiterhin den gesamten Katalog auf 250 Artikel inklusive archivierter Einträge.
+- [ ] Echte APK-Abnahme und Kundenplaner/Offline-/Aufgabenparität weiterhin offen.

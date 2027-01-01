@@ -5,7 +5,7 @@ export const warehouseStagingEndpoint='https://warehouse-staging.zerostock.inval
 export const warehouseProductionEndpoint='https://zerostock-v6-produktiv.blackwhitereligion.workers.dev/warehouse';
 const encode=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const error=code=>Object.assign(Error(code),{code});
-const fails={'opening-conflict':'WAREHOUSE_OPENING_CONFLICT','opening-limit':'WAREHOUSE_OPENING_LIMIT','instruction-exists':'WAREHOUSE_INSTRUCTION_EXISTS','instruction-missing':'WAREHOUSE_INSTRUCTION_MISSING','instruction-conflict':'WAREHOUSE_INSTRUCTION_CONFLICT','instruction-materials':'WAREHOUSE_INSTRUCTION_MATERIALS','article-exists':'WAREHOUSE_ARTICLE_EXISTS','article-conflict':'WAREHOUSE_ARTICLE_CONFLICT',stale:'WAREHOUSE_JOB_STALE','not-ready':'WAREHOUSE_JOB_NOT_READY',missing:'CARTON_NOT_FOUND',conflict:'ID_COLLISION_OR_MOVEMENT_MISMATCH',serials:'INVALID_CONTAINER_SERIAL',insufficient:'INSUFFICIENT_STOCK_SERVER'};
+const fails={'archive-blocked':'WAREHOUSE_ARCHIVE_BLOCKED','opening-conflict':'WAREHOUSE_OPENING_CONFLICT','opening-limit':'WAREHOUSE_OPENING_LIMIT','instruction-exists':'WAREHOUSE_INSTRUCTION_EXISTS','instruction-missing':'WAREHOUSE_INSTRUCTION_MISSING','instruction-conflict':'WAREHOUSE_INSTRUCTION_CONFLICT','instruction-materials':'WAREHOUSE_INSTRUCTION_MATERIALS','article-exists':'WAREHOUSE_ARTICLE_EXISTS','article-conflict':'WAREHOUSE_ARTICLE_CONFLICT',stale:'WAREHOUSE_JOB_STALE','not-ready':'WAREHOUSE_JOB_NOT_READY',missing:'CARTON_NOT_FOUND',conflict:'ID_COLLISION_OR_MOVEMENT_MISMATCH',serials:'INVALID_CONTAINER_SERIAL',insufficient:'INSUFFICIENT_STOCK_SERVER'};
 function createFixedWarehouseTransport({getUser,projectId,getDevice,sign,request=fetch},endpoint){
   return async (uid,operation,expectedMovement)=>{
     const actor=()=>{const user=getUser();if(!uid||user?.uid!==uid)throw error('AUTH_ACTOR_MISMATCH');return user;};
@@ -44,6 +44,11 @@ function createFixedWarehouseTransport({getUser,projectId,getDevice,sign,request
     if(operation.type==='instruction'){
       if(result.status!=='instruction-saved'||result.instructionId!==operation.id||
          !Number.isSafeInteger(result.instructionRevision)||result.instructionRevision<1)throw error('WAREHOUSE_SYNC_RETRY');
+      return result;
+    }
+    if(operation.type==='archive'){
+      if(result.status!=='article-archived'||result.articleId!==operation.articleId||
+         result.catalogRevision!==operation.expectedRevision+1)throw error('WAREHOUSE_SYNC_RETRY');
       return result;
     }
     if(operation.type==='article'){
@@ -154,4 +159,9 @@ export function androidWarehouseOpeningClient(options){
   const perform=operationTransport(options);
   return async ({articleId,operationId,qty,serialNumbers,note},uid)=>
     perform(uid,{type:'opening',articleId,operationId,qty,...(serialNumbers?{serialNumbers}:{}),...(note?{note}:{})},'opening-'+operationId);
+}
+
+export function androidWarehouseArchiveClient(options){
+  const perform=operationTransport(options);
+  return async({articleId,operationId,expectedRevision},uid)=>perform(uid,{type:'archive',articleId,operationId,expectedRevision});
 }

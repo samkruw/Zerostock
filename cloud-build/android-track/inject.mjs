@@ -154,6 +154,36 @@ let subscriptionRevision=0;`);
       if(b<0)throw Error('Production host anchors out of order');
       result=result.slice(0,a)+replacement+'\n'+result.slice(b);
     };
+    result=insertOnce(result,'id="deleteCartonModal" style="display:none;margin-right:auto">Löschen</button>','id="deleteCartonModal" style="display:none;margin-right:auto">Archivieren</button>');
+    replaceRange('async function deleteCarton(id){','function unitState(unit){',`let archivePending=null;
+async function deleteCarton(id){
+  const user=S.firebase?.auth?.currentUser,epoch=sessionEpoch;
+  const current=()=>S.firebase?.auth?.currentUser===user&&sessionEpoch===epoch&&S.productionDeviceApproved===true&&isAdmin()&&S.connected;
+  try{
+    if(!current()||!S.warehouseVisible||!window.zeroStockWarehouseArchive)throw Error(lang==='de'?'Freigegebenes Admin-Gerät erforderlich.':'Approved admin device required.');
+    const c=S.cartons.find(x=>x.id===id);
+    if(!c)throw Error(lang==='de'?'Artikel nicht gefunden.':'Article not found.');
+    if(c.stock!==0||Object.keys(c.containerUnits||{}).length||S.instructions.some(i=>i.containerId===id||(i.materials||[]).some(m=>m.cartonId===id)))
+      throw Error(lang==='de'?'Bestand, Seriennummern oder Konfigurationen zuerst prüfen.':'Check stock, serial numbers and configurations first.');
+    if(!confirm((lang==='de'?'Artikel archivieren? Historie bleibt erhalten: ':'Archive article? History is retained: ')+c.article+' – '+c.name))return;
+    const revision=c.catalogRevision??0;
+    if(!archivePending||archivePending.uid!==user.uid||archivePending.epoch!==epoch||archivePending.articleId!==id||archivePending.expectedRevision!==revision)
+      archivePending={uid:user.uid,epoch,articleId:id,expectedRevision:revision,operationId:crypto.randomUUID()};
+    const pending=archivePending;
+    await window.zeroStockWarehouseArchive(pending,user.uid);
+    if(archivePending===pending)archivePending=null;
+    if(!current())return;
+    await window.zeroStockWarehouseDisplay?.refresh();
+    if(!current())return;
+    closeAll();toast('✓ ZeroStock',lang==='de'?'Artikel archiviert.':'Article archived.');
+  }catch(e){
+    if(!current())return;
+    const messages={WAREHOUSE_ARCHIVE_BLOCKED:lang==='de'?'Artikel wird noch benötigt oder hat offene Buchungen.':'Article is still in use or has unresolved bookings.',
+      WAREHOUSE_ARTICLE_CONFLICT:lang==='de'?'Artikel wurde geändert. Bitte neu öffnen.':'Article changed. Reopen it.',
+      CARTON_NOT_FOUND:lang==='de'?'Artikel nicht mehr verfügbar.':'Article no longer available.'};
+    toast(lang==='de'?'Archivierung nicht möglich':'Archive failed',messages[e.code]||e.message||String(e));
+  }
+}`);
     replaceRange('async function readRoleViaRest(user){','async function startOfflineSession(user){','');
     replaceRange('function watchOwnProfile(user,epoch){','function hideProtectedWarehouse(reason){',`function lockProductionHost(reason){
   S.productionDeviceApproved=false;S.transportOnline=false;S.connected=false;S.db=null;S.offlineSession=false;S.user=null;

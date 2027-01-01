@@ -9,7 +9,7 @@ import {createRestTrackRepository} from './worker-firebase.mjs';
 import {createStagedWarehouseService} from './browser-warehouse-service.mjs';
 import {createApprovalHttpHandler} from './device-approval-http.mjs';
 import {deviceEnrollmentKey} from './device-approval-service.mjs';
-import {androidWarehouseMovementClient,androidWarehouseOpeningClient,androidWarehouseSnapshotClient,warehouseStagingEndpoint} from '../android-track/warehouse-sync.mjs';
+import {androidWarehouseMovementClient,androidWarehouseOpeningClient,androidWarehouseSnapshotClient,androidWarehouseArchiveClient,warehouseStagingEndpoint} from '../android-track/warehouse-sync.mjs';
 import {injectAndroidHtml} from '../android-track/inject.mjs';
 
 const projectId='demo-zerostock-warehouse';
@@ -62,7 +62,7 @@ function fixture(t){
   const config={projectId,getUser:()=>user,getDevice:async()=>({deviceId}),
     sign:async s=>encode(sign('sha256',Buffer.from(s),pair.privateKey)),request};
   const client=androidWarehouseMovementClient(config);
-  return {client,opening:androidWarehouseOpeningClient(config),snapshot:androidWarehouseSnapshotClient(config),
+  return {client,opening:androidWarehouseOpeningClient(config),snapshot:androidWarehouseSnapshotClient(config),archive:androidWarehouseArchiveClient(config),
     db:local(t),root:()=>root,lose:()=>{loss=true;},net:v=>{connected=v;},
     makeAdmin:()=>{root.users[uid].role='admin';version++;},
     signOut:()=>{user=null;},revoke:()=>{root.containerTrack.pilotDevices[key].active=false;version++;},
@@ -184,4 +184,41 @@ test('combined response size is bounded even when each article and serial count 
   assert.equal(shown[0].number,labels[0]);
   f.root().cartons.D=article('D');
   await assert.rejects(f.snapshot(uid),{code:'WAREHOUSE_SYNC_RETRY'});
+});
+
+
+test('archive is admin-only, revision-bound, idempotent and preserves journal and article identity',async t=>{
+  const f=fixture(t),r=f.root(),op={articleId:'X',expectedRevision:0,operationId:randomUUID()};
+  await assert.rejects(f.archive(op,uid),{code:'WAREHOUSE_ACCESS_PENDING'});
+  f.makeAdmin();
+  await assert.rejects(f.archive(op,uid),{code:'WAREHOUSE_ARCHIVE_BLOCKED'});
+  f.root().cartons.X.stock=0;f.root().cartons.X.catalogRevision=1;
+  await assert.rejects(f.archive(op,uid),{code:'WAREHOUSE_ARTICLE_CONFLICT'});
+  op.expectedRevision=1;
+  f.root().instructions={I:{id:'I',active:false,materials:[{cartonId:'X',qty:1}]}};
+  await assert.rejects(f.archive(op,uid),{code:'WAREHOUSE_ARCHIVE_BLOCKED'});
+  delete f.root().instructions;
+  f.root().movements={history:{id:'history',cartonId:'X',qty:9,type:'out',stockAfter:0}};
+  f.root().cartons.X._zsApplied={history:{stockAfter:0}};
+  f.lose();await assert.rejects(f.archive(op,uid),/NETWORK_RESPONSE_LOST/);
+  const reply=await f.archive(op,uid);
+  assert.equal(reply.status,'article-archived');assert.equal(reply.catalogRevision,2);
+  assert.equal(f.root().cartons.X.active,false);
+  assert.equal(f.root().movements.history.qty,9);
+  assert.ok(!(await f.snapshot(uid)).cartons.some(a=>a.id==='X'));
+  await assert.rejects(f.archive({...op,operationId:randomUUID()},uid),{code:'CARTON_NOT_FOUND'});
+  await assert.rejects(f.wrongPlatform({type:'archive',...op}),{status:400});
+  f.revoke();await assert.rejects(f.archive(op,uid),{code:'WAREHOUSE_ACCESS_PENDING'});
+});
+test('archive rejects containers with serial lifecycle, unresolved markers or planned Track references',async t=>{
+  const f=fixture(t);f.makeAdmin();
+  const attempt=()=>f.archive({articleId:'C',operationId:randomUUID(),expectedRevision:0},uid);
+  f.root().cartons.C.stock=0;await assert.rejects(attempt(),{code:'WAREHOUSE_ARCHIVE_BLOCKED'});
+  delete f.root().cartons.C.containerUnits;delete f.root().cartons.C.serialStock;
+  f.root().cartons.C._zsApplied={orphan:{stockAfter:0}};
+  await assert.rejects(attempt(),{code:'WAREHOUSE_ARCHIVE_BLOCKED'});
+  delete f.root().cartons.C._zsApplied;
+  f.root().containerTrack.records={job1:{kind:'job',bodyJSON:JSON.stringify({containers:[{cartonId:'C'}]})}};
+  await assert.rejects(attempt(),{code:'WAREHOUSE_ARCHIVE_BLOCKED'});
+  assert.notEqual(f.root().cartons.C.active,false);
 });

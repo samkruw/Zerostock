@@ -27,3 +27,14 @@ test('ordinary rehearsal and pilot are not changed by production host mode',()=>
   const result=injectAndroidHtml(html,options);assert.doesNotMatch(result,/zeroStockProductionSession|productionProfile:applyProductionHostProfile/);
  }
 });
+
+test('protected article deletion UI archives only through the signed warehouse client',()=>{
+ const candidate=injectAndroidHtml(html,{productionHostCheck:true});
+ const remove=part(candidate,'async function deleteCarton(id)','function unitState');
+ assert.match(remove,/zeroStockWarehouseArchive/);
+ assert.match(remove,/confirm\(/);
+ assert.match(remove,/catalogRevision/);
+ assert.doesNotMatch(remove,/articleTransaction|S\.firebase\.ref|return null/);
+ const ordinary=part(injectAndroidHtml(html),'async function deleteCarton(id)','function unitState');
+ assert.match(ordinary,/articleTransaction/);assert.doesNotMatch(ordinary,/zeroStockWarehouseArchive/);
+});
