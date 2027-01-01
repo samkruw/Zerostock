@@ -8,11 +8,12 @@ import {createWorkerFirebase} from './worker-firebase.mjs';
 import {createWorkerHandler} from './worker-http.mjs';
 
 const androidOrigin='https://localhost';
-const controlledRoutes=new Set(['/track','/warehouse','/device-approvals']);
+const controlledRoutes=new Set(['/track','/warehouse','/device-approvals','/browser-warehouse']);
 const response=(status,body=null)=>new Response(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 
-// Deployment does not imply enablement. No pilot pages, browser booking,
-// bootstrap endpoints, fallback database, or public preview host are served.
+// Deployment does not imply enablement. The browser booking candidate has a
+// separate deny-by-default flag and the exact same-origin production host.
+// No pilot pages, bootstrap endpoints, fallback database or public preview host.
 export function createProductionWorker({createFirebase=env=>createWorkerFirebase(env,{production:true})}={}){
   const bindings=new WeakMap();
   return {async fetch(request,env){
@@ -23,21 +24,28 @@ export function createProductionWorker({createFirebase=env=>createWorkerFirebase
       return response(200,env.ZS_ANDROID_ACCESS==='enabled'?'configured':'locked');
     if(!controlledRoutes.has(pathname))return response(404);
     if(env.ZS_ANDROID_ACCESS!=='enabled')return response(503);
-    if(request.headers.get('origin')!==androidOrigin)return response(403);
+    const caller=request.headers.get('origin');
+    const browserEnabled=env.ZS_BROWSER_ACCESS==='enabled';
+    if(pathname==='/browser-warehouse'&&!browserEnabled)return response(503);
+    const browserRoute=pathname==='/browser-warehouse'||pathname==='/device-approvals';
+    const fromBrowser=caller===productionWorkerOrigin;
+    if(pathname==='/browser-warehouse'?!fromBrowser:caller!==androidOrigin&&!(browserRoute&&fromBrowser&&browserEnabled))return response(403);
     try{
       let handlers=bindings.get(env);
       if(!handlers){
         const {projectId,verifyIdToken,approvalRepository:repository}=createFirebase(env);
         if(projectId!==env.TRACK_PROJECT_ID)throw Error('Project mismatch.');
-        const approvals=createDeviceApprovalService({projectId,verifyIdToken,repository,allowedPlatforms:['android']});
+        const approvals=createDeviceApprovalService({projectId,verifyIdToken,repository,allowedPlatforms:['android','browser']});
         const warehouse=createStagedWarehouseService({projectId,platform:'android',verifyIdToken,repository});
+        const browserWarehouse=createStagedWarehouseService({projectId,platform:'browser',verifyIdToken,repository});
         const verifyDevice=createProductionDeviceVerifier(projectId);
         const track=createTrackService({verifyIdToken,verifyDevice,atomicProfiles:true,repository:{
           transact:work=>repository.transact(state=>work(state.track,state.users))
         }});
         handlers={
-          '/device-approvals':createApprovalHttpHandler({allowedOrigins:[androidOrigin],execute:input=>approvals({...input,platform:'android'})}),
+          '/device-approvals':createApprovalHttpHandler({allowedOrigins:[androidOrigin,productionWorkerOrigin],execute:input=>approvals({...input,platform:input.origin===productionWorkerOrigin?'browser':'android'})}),
           '/warehouse':createApprovalHttpHandler({pathname:'/warehouse',allowedOrigins:[androidOrigin],execute:warehouse}),
+          '/browser-warehouse':createApprovalHttpHandler({pathname:'/browser-warehouse',allowedOrigins:[productionWorkerOrigin],execute:browserWarehouse}),
           '/track':createWorkerHandler(track)
         };
         bindings.set(env,handlers);

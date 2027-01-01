@@ -1,0 +1,24 @@
+name: V6 protected browser production candidate (isolated)
+on:
+  push:
+    branches: [test/v6-browser-production-candidate]
+    paths:
+      - .github/workflows/v6-browser-production-candidate.yml
+      - cloud-build/track-gateway/**
+      - specs/v6-browser-production-candidate/**
+permissions:
+  contents: read
+jobs:
+  isolated-gateway:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test guarded browser and Android with synthetic data only
+        run: |
+          node --test cloud-build/track-gateway/worker.production{,.browser}.test.mjs cloud-build/track-gateway/browser-{booking-policy,warehouse,stock,pilot}.test.mjs cloud-build/track-gateway/device-approval-service.test.mjs cloud-build/track-gateway/track-warehouse-movement.test.mjs specs/v6-firebase-proof-binding/binding.test.mjs
