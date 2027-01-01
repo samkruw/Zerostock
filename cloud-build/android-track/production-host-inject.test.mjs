@@ -1,0 +1,26 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {injectAndroidHtml} from './inject.mjs';
+import {isProductionHostCheck,productionHostCheckConfig} from './production-host-config.mjs';
+const html=readFileSync(new URL('../overrides/index.html',import.meta.url),'utf8');
+const part=(source,a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)+a.length));
+test('source-only production host uses guarded profile, role/device status and inventory without legacy direct DB setup',()=>{
+ const candidate=injectAndroidHtml(html,{productionHostCheck:true});
+ assert.match(part(candidate,'async function connectDb(user)','let subscriptionRevision='),/zeroStockProductionSession.*start/s);
+ assert.doesNotMatch(part(candidate,'async function connectDb(user)','let subscriptionRevision='),/getDatabase|\.ref\(|readRoleViaRest/);
+ assert.match(part(candidate,'function subscribe(){','async function loadFirebaseModules'),/productionDeviceApproved/);
+ assert.doesNotMatch(part(candidate,'function subscribe(){','async function loadFirebaseModules'),/onValue|\.ref\(/);
+ assert.doesNotMatch(candidate,/\?auth=\$\{encodeURIComponent\(token\)\}/);
+ assert.match(candidate,/S\.firebase=\{\.\.\.U,app,auth\}/);
+ assert.match(candidate,/productionProfile:applyProductionHostProfile,productionLock:lockProductionHost/);
+ assert.match(part(candidate,'async function createZeroStockUser(){','function movementLabel'),/Produktive Benutzerverwaltung noch nicht angebunden/);
+ assert.match(candidate,/zeroStockWarehouseStaging/);
+});
+test('ordinary rehearsal and pilot are not changed by production host mode',()=>{
+ assert.equal(isProductionHostCheck(productionHostCheckConfig),true);
+ for(const config of [{...productionHostCheckConfig,endpoint:'https://other.invalid/track'},{...productionHostCheckConfig,pilotProjectId:'pilot'},{...productionHostCheckConfig,productionHostCheck:false}])assert.equal(isProductionHostCheck(config),false);
+ for(const options of [{},{warehouseStaging:true}]){
+  const result=injectAndroidHtml(html,options);assert.doesNotMatch(result,/zeroStockProductionSession|productionProfile:applyProductionHostProfile/);
+ }
+});

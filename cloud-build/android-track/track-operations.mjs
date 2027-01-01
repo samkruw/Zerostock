@@ -1,8 +1,8 @@
 import {canBookReturn,canBookDelivery,returnMovementId,returnTarget} from './return-stock.mjs';
 import {isWarehouseRehearsal} from './warehouse-rehearsal.mjs';
 
-export function createTrackOperations({config,shell,session:s,gateway,stageTrackBooking,isOnline}){
-  const staged=isWarehouseRehearsal(config);
+export function createTrackOperations({config,shell,session:s,gateway,stageTrackBooking,isOnline,protectedWarehouse=false}){
+  const staged=isWarehouseRehearsal(config)||protectedWarehouse===true;
   const legacy=Boolean(config.pilotProjectId)&&config.warehouseStaging!==true;
   if(!legacy&&!(staged&&typeof stageTrackBooking==='function'))return {};
   const result={};

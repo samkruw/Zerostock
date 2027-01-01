@@ -76,8 +76,13 @@ export function createProductionAndroidWarehouseTransport({getAuth,getEpoch,nati
   };
 }
 
+function operationTransport(options){
+  if(Object.hasOwn(options,'perform')){if(typeof options.perform!=='function')throw Error('Protected transport required');return options.perform;}
+  return createAndroidWarehouseTransport(options);
+}
+
 export function androidWarehouseMovementClient(options){
-  const perform=createAndroidWarehouseTransport(options);
+  const perform=operationTransport(options);
   return move=>{
     const operation={type:move.type,articleId:move.cartonId,operationId:move.id,
       qty:move.qty,expectedArticle:move.article,clientTs:move.ts,
@@ -90,7 +95,7 @@ export function androidWarehouseMovementClient(options){
   };
 }
 export function androidTrackWarehouseBookingClient(options){
-  const perform=createAndroidWarehouseTransport(options);
+  const perform=operationTransport(options);
   return async({id,jobId,index,revision,mode},uid)=>{
     try{
       await perform(uid,{type:'track',jobId,index,revision,mode},id);
@@ -107,7 +112,7 @@ export function androidTrackWarehouseBookingClient(options){
 }
 
 export function androidWarehouseArticleClient(options){
-  const perform=createAndroidWarehouseTransport(options);
+  const perform=operationTransport(options);
   return async (input,{editing=false,revision=0,uid}={})=>{
     const {id:articleId,article,name,location,kind,warn,min,externalRef}=input;
     try{return await perform(uid,{type:'article',articleId,article,name,location,kind,warn,min,externalRef,
@@ -123,13 +128,13 @@ export function androidWarehouseArticleClient(options){
 
 
 export function androidWarehouseSnapshotClient(options){
-  const perform=createAndroidWarehouseTransport(options);
+  const perform=operationTransport(options);
   return uid=>perform(uid,{type:'snapshot'});
 }
 
 
 export function androidWarehouseInstructionClient(options){
-  const perform=createAndroidWarehouseTransport(options);
+  const perform=operationTransport(options);
   return async(input,{editing=false,revision=0,uid}={})=>{
     const {id,name,description,version,active,kind,materials,containerId}=input;
     try{return await perform(uid,{type:'instruction',id,name,description,version,active,kind,materials,containerId,
@@ -146,7 +151,7 @@ export function androidWarehouseInstructionClient(options){
 
 
 export function androidWarehouseOpeningClient(options){
-  const perform=createAndroidWarehouseTransport(options);
+  const perform=operationTransport(options);
   return async ({articleId,operationId,qty,serialNumbers,note},uid)=>
     perform(uid,{type:'opening',articleId,operationId,qty,...(serialNumbers?{serialNumbers}:{}),...(note?{note}:{})},'opening-'+operationId);
 }

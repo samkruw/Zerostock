@@ -1,0 +1,38 @@
+name: ZeroStock V6 source-only Android host integration
+on:
+  push:
+    branches: [test/v6-browser-production-candidate]
+    paths:
+      - .github/workflows/v6-production-host-check.yml
+      - cloud-build/android-track/**
+      - specs/v6-android-production-integration/**
+permissions:
+  contents: read
+jobs:
+  check-protected-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stage original app shell with fake configuration and candidate entry
+        run: |
+          set -eu
+          src="$RUNNER_TEMP/zerostock-host-src"
+          out="$RUNNER_TEMP/zerostock-host-check"
+          node cloud-build/restore-source.mjs "$src" 6.0.0-beta.21
+          cd "$src"
+          npm install --no-audit --no-fund
+          npm run web:build
+          node android-track/stage-production-host-check.mjs "$out"
+          test -f "$out/SOURCE-ONLY.txt"
+          test ! -d www-android
+          node --check "$out/container-track.js"
+          cd "$GITHUB_WORKSPACE"
+          ln -s "$src/node_modules" node_modules
+          node --experimental-sqlite --test cloud-build/android-track/production-host-{entry,inject,session}.test.mjs cloud-build/android-track/{host,gateway-client}.test.mjs cloud-build/track-gateway/{android-warehouse-sync,track-warehouse-movement}.test.mjs
+          echo 'Source-only host integrated and locally tested; no signed APK or artifact distribution.'

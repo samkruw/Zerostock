@@ -7,7 +7,8 @@ function insertOnce(html, anchor, replacement) {
   return html.replace(anchor, () => replacement);
 }
 
-export function injectAndroidHtml(html,{warehouseStaging=false}={}) {
+export function injectAndroidHtml(html,{warehouseStaging=false,productionHostCheck=false}={}) {
+  if(productionHostCheck)warehouseStaging=true;
   const label = '<span>Container Track</span>', icon = '<span class="icon" data-icon="container" aria-hidden="true"></span>';
   const desktop = '<button type="button" data-track-tab data-view="containerTrack" hidden>' + label + icon + '</button>';
   const mobile = '<button type="button" data-track-tab data-mview="containerTrack" hidden>' + icon + label + '</button>';
@@ -146,12 +147,58 @@ let subscriptionRevision=0;`);
     result=insertOnce(result,'await removeSyncedMovementMarker(move);\n        synced++;','synced++;');
     result=insertOnce(result,'    await retryWebBookings();\n    if(!S.connected', '    if(!S.connected');
   }
+  if(productionHostCheck){
+    const replaceRange=(start,end,replacement)=>{
+      if(result.split(start).length!==2||result.split(end).length!==2)throw Error('Unexpected production host anchor');
+      const a=result.indexOf(start),b=result.indexOf(end,a+start.length);
+      if(b<0)throw Error('Production host anchors out of order');
+      result=result.slice(0,a)+replacement+'\n'+result.slice(b);
+    };
+    replaceRange('async function readRoleViaRest(user){','async function startOfflineSession(user){','');
+    replaceRange('function watchOwnProfile(user,epoch){','function hideProtectedWarehouse(reason){',`function lockProductionHost(reason){
+  S.productionDeviceApproved=false;S.transportOnline=false;S.connected=false;S.db=null;S.offlineSession=false;S.user=null;
+  clearSubs();clearAccountWorkspace();
+  if(reason!=='locked')authView('authNoRole');
+}
+function applyProductionHostProfile(user,profile,approved){
+  if(S.firebase?.auth?.currentUser!==user||profile.uid!==user.uid||profile.active!==true)return;
+  const changed=!S.user||S.user.uid!==user.uid||S.user.role!==profile.role||S.productionDeviceApproved!==approved;
+  if(changed){clearSubs();clearAccountWorkspace();}
+  S.user={uid:profile.uid,name:profile.name,role:profile.role,active:true};
+  S.productionDeviceApproved=approved===true;S.transportOnline=true;S.connected=S.productionDeviceApproved;
+  S.db=S.productionDeviceApproved?Object.freeze({protectedWarehouse:true}):null;S.offlineSession=false;
+  if(changed){unlock();show(profile.role==='customer'?'planner':'dashboard');subscribe();}
+  render();
+  if(!S.productionDeviceApproved)hideProtectedWarehouse('denied');
+}
+async function connectDb(user){
+  const protectedSession=window.zeroStockProductionSession;
+  if(!protectedSession||S.firebase?.auth?.currentUser!==user){authView('authNoRole');return;}
+  await protectedSession.start(user);
+}`);
+    replaceRange('function subscribe(){','async function loadFirebaseModules()',`function subscribe(){clearSubs();
+  if(S.productionDeviceApproved===true&&canWrite())window.zeroStockWarehouseDisplay?.start();
+  else hideProtectedWarehouse('locked');
+}`);
+    replaceRange('async function loadFirebaseModules()','async function handleAuthStateChange(user){',`async function loadFirebaseModules(){
+  if(!window.ZeroStockFirebaseNative)throw Error('Native Firebase-Anmeldung erforderlich.');
+  return window.ZeroStockFirebaseNative;
+}`);
+    result=insertOnce(result,'A=M.app,U=M.auth,R=M.database,app=A.initializeApp','A=M.app,U=M.auth,app=A.initializeApp');
+    result=insertOnce(result,'S.firebase={...U,...R,app,auth};','S.firebase={...U,app,auth};');
+    result=insertOnce(result,'sessionEpoch++;window.zeroStockTrackRefresh?.();profileRevision++;',
+      'sessionEpoch++;window.zeroStockProductionSession?.stop();window.zeroStockTrackRefresh?.();profileRevision++;');
+    result=insertOnce(result,'async function createZeroStockUser(){',`async function createZeroStockUser(){
+  // A source-only host check must never create an orphan Firebase account.
+  authError('userCreateError','Produktive Benutzerverwaltung noch nicht angebunden.');return;`);
+  }
   result = insertOnce(result, '</body>', `<script src="./container-track.js"></script>
 <script>
 if(window.Capacitor?.getPlatform?.()==='android'){
   window.zeroStockTrackRefresh=window.startZeroStockTrack({
     state:()=>S, epoch:()=>sessionEpoch, currentView, show, toast,
     ${warehouseStaging?'showWarehouse:showProtectedWarehouse,hideWarehouse:hideProtectedWarehouse,refreshWarehouse:()=>window.zeroStockWarehouseDisplay?.start(),':''}
+    ${productionHostCheck?'productionProfile:applyProductionHostProfile,productionLock:lockProductionHost,':''}
     closeScanner:stopNativeScanner, bookReturn:bookTrackReturn, bookDelivery:bookTrackDelivery
   });
   window.zeroStockTrackRefresh();

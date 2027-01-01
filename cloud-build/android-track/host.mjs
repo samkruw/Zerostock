@@ -41,7 +41,7 @@ function scanLabel(shell, signal) {
   });
 }
 
-window.startZeroStockTrack = function startZeroStockTrack(shell) {
+window.startZeroStockTrack = function startZeroStockTrack(shell,production=null) {
   const root = document.getElementById('containerTrackView');
   const tabs = document.querySelectorAll('[data-track-tab]');
   const config = __ZEROSTOCK_TRACK_CONFIG__;
@@ -49,10 +49,13 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
   let stageTrackBooking;
   const platform=Capacitor.getPlatform();
   const rehearsal=isWarehouseRehearsal(config)&&platform==='android';
+  const protectedMode=rehearsal||Boolean(production);
+  if(production&&platform!=='android')throw Error('Protected host requires Android.');
+  if(production)window.zeroStockProductionSession=production.session;
   const device=(rehearsal||config.pilotProjectId)&&platform==='android'?registerPlugin('TrackPilotDevice'):null;
-  if(rehearsal){
-    mountAdminOfflineLab(device,document.querySelector('#authGate .authCard'),runOfflineSelfTest);
-    const options={getUser,projectId:config.warehouseStageProjectId,
+  if(protectedMode){
+    if(rehearsal)mountAdminOfflineLab(device,document.querySelector('#authGate .authCard'),runOfflineSelfTest);
+    const options=production?{perform:production.clients.warehouse}:{getUser,projectId:config.warehouseStageProjectId,
       getDevice:()=>device.publicIdentity(),sign:async payload=>(await device.sign({payload})).signature};
     window.zeroStockWarehouseStaging=androidWarehouseMovementClient(options);
     stageTrackBooking=androidTrackWarehouseBookingClient(options);
@@ -61,14 +64,14 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
     window.zeroStockWarehouseInstruction=androidWarehouseInstructionClient(options);
     const read=androidWarehouseSnapshotClient(options);
     window.zeroStockWarehouseDisplay=createWarehouseDisplay({read,
-      getSession:()=>({uid:getUser()?.uid,epoch:shell.epoch(),online:!document.hidden&&navigator.onLine&&shell.state().connected===true&&['admin','employee'].includes(shell.state().user?.role)}),
+      getSession:()=>({uid:getUser()?.uid,epoch:shell.epoch(),online:!document.hidden&&navigator.onLine&&shell.state().connected===true&&(!production||shell.state().productionDeviceApproved===true)&&['admin','employee'].includes(shell.state().user?.role)}),
       publish:shell.showWarehouse,clear:shell.hideWarehouse});
     window.addEventListener('offline',()=>window.zeroStockWarehouseDisplay.stop());
     window.addEventListener('online',()=>window.zeroStockWarehouseDisplay.start());
     document.addEventListener('visibilitychange',()=>document.hidden?window.zeroStockWarehouseDisplay.stop():window.zeroStockWarehouseDisplay.start());
   }
-  const gateway = createGatewayClient({getUser,config});
-  const approvalClient=createAndroidApprovalClient({getUser,config,platform,device});
+  const gateway = production?production.clients.track:createGatewayClient({getUser,config});
+  const approvalClient=production?production.clients.approval:createAndroidApprovalClient({getUser,config,platform,device});
   let session, statusRevision=0;
   const planRef=document.getElementById('planRef');
   const planStatus=document.createElement('div');
@@ -167,7 +170,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
         user:s.user, supportsFreeOrder:()=>s.grant?.features?.freeOrder===true, can:s.can, approve:s.approve, store:s.store, media:s.media, migration,
         getCartons:()=>s.can('read') ? shell.state().cartons : [],
         getMovements:()=>s.can('read') ? shell.state().movements : [],
-        ...createTrackOperations({config,shell,session:s,gateway,stageTrackBooking,isOnline:()=>navigator.onLine}),
+        ...createTrackOperations({config,shell,session:s,gateway,stageTrackBooking,protectedWarehouse:Boolean(production),isOnline:()=>navigator.onLine}),
         scanSerial:()=>scanLabel(shell,s.view.signal), sync:()=>s.store.sync()
       });
     } catch {
@@ -187,7 +190,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
     s.pending = true;
     display(s);
     try {
-      const grant = await gateway.authorize({allowOffline:!rehearsal});
+      const grant = await gateway.authorize({allowOffline:!protectedMode});
       if (!s.isCurrent()) return;
       acceptGrant(s,grant);
       s.message = 'Für dieses Konto fehlt die Freigabe für Container Track.';
@@ -215,24 +218,28 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
       session = s;
       s.isCurrent = () => session === s && shell.epoch() === s.epoch && getUser()?.uid === s.uid &&
         shell.state().user?.uid === s.uid && shell.state().user.role === s.user.role && !document.getElementById('appShell').classList.contains('locked');
-      s.can = permission => Boolean(s.isCurrent() && s.grant?.uid === s.uid && Date.now() < s.grant.expiresAt && s.grant.permissions?.[permission] === true);
+      s.can = permission => Boolean(s.isCurrent() && (!production||shell.state().productionDeviceApproved===true) && s.grant?.uid === s.uid && Date.now() < s.grant.expiresAt && s.grant.permissions?.[permission] === true);
       s.approve = async permission => {
         if (!s.isCurrent()) throw new Error('Sitzung beendet.');
-        try { const grant=await gateway.approve(permission,{allowOffline:!rehearsal});acceptGrant(s,grant);display(s); }
+        try { const grant=await gateway.approve(permission,{allowOffline:!protectedMode});acceptGrant(s,grant);display(s); }
         catch (error) { acceptGrant(s,null); display(s); throw error; }
         if (!s.can(permission)) throw new Error('Berechtigung fehlt.');
       };
-      s.store = createTrackStore({uid:s.uid,can:s.can,isCurrent:s.isCurrent,gateway,localDetails:rehearsal||Boolean(config.pilotProjectId)});
+      s.store = createTrackStore({uid:s.uid,can:s.can,isCurrent:s.isCurrent,gateway,localDetails:protectedMode||Boolean(config.pilotProjectId)});
       s.media = createMedia({uid:s.uid,isCurrent:s.isCurrent,approve:s.approve});
       if(approvalClient){
         s.approvalCleanup=attachZeroStockDeviceAccess({client:approvalClient,
           getProfile:()=>s.isCurrent()?{uid:s.uid,role:shell.state().user?.role,active:shell.state().user?.active!==false}:null,
           device:{get approved(){return s.can('read');},label:'Android',platform:'android'},
           confirmRevoke:row=>window.confirm('Gerät «'+row.label+'» von '+row.user+' sperren?'),
-          checkOnMount:rehearsal,onApproved:()=>{authorize(s);if(rehearsal)shell.refreshWarehouse?.();}});
+          checkOnMount:protectedMode,onApproved:async()=>{if(production)await production.session.refresh();authorize(s);if(protectedMode)shell.refreshWarehouse?.();}});
       }
       if (user.role === 'admin') s.adminCleanup = attachGrantEditor({gateway,getUser,getProfile:()=>shell.state().user,getUsers:()=>shell.state().users});
       authorize(s);
+    }
+    if(production&&session){
+      const approved=state.productionDeviceApproved===true;
+      if(session.deviceApproved!==approved){session.deviceApproved=approved;if(approved)authorize(session);else acceptGrant(session,null);}
     }
     display(session);
   }
@@ -247,7 +254,8 @@ window.startZeroStockTrack = function startZeroStockTrack(shell) {
     catch { if (s.isCurrent()) shell.toast('Container Track','KT-Auftrag konnte nicht gespeichert werden.'); }
   });
   planRef.addEventListener('input',clearPlanStatus);
-  window.addEventListener('online',()=>{ if (session) authorize(session); });
-  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) {refresh(); if (session) authorize(session);} });
+  window.addEventListener('online',()=>{ if (production)void production.session.refresh();if (session) authorize(session); });
+  if(production)window.addEventListener('offline',()=>{void production.session.refresh();});
+  document.addEventListener('visibilitychange',()=>{if(production)void production.session.refresh(); if (!document.hidden) {refresh(); if (session) authorize(session);} });
   return refresh;
 };

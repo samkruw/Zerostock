@@ -16,3 +16,14 @@ Eine echte ZeroStock-Verbindung darf das eigene Profil nicht über alte direkte 
 
 ## VALIDATE
 Nur synthetische Konten, native Signaturen durch P-256-Fix­ture und lokaler Worker. Native Android-Bridge wurde zuvor separat kompiliert (53128184879), ist noch nicht registriert. Der neue Client arbeitet online; Offline-Grant-Verhalten des Produktionshosts bleibt zu implementieren. Kein Produktivstart.
+
+## Host-Integrationsstand (2027-01-01)
+Die neue, getrennte `production-host-entry.mjs` bindet bestehende native App-Oberfläche, geschützte Profil-/Geräteprüfung und Warehouse-/Track-Clients. Das Host-Testbundle wird in ein separates Verzeichnis gebaut, nicht in das Capacitor-Webverzeichnis. Es verwendet eine absichtlich ungültige öffentliche Firebase-Konfiguration; keine produktive APK. Die gewöhnliche Pilot-/Offline-Rehearsal-Entry bleibt ohne Produktionsziel.
+
+- [x] Session-Controller akzeptiert aktuelles Konto und sperrt bei Gerätewiderruf, Offline-Zustand oder alter Antwort.
+- [x] Geschützter Host lädt keine direkten Firebase-Profil-/Lager-Abonnements, entfernt die alte REST-Token-in-URL-Profilabfrage und exponiert keine RTDB-Funktionen an die Shell.
+- [x] Host-Entry verbindet native Plugin-Schnittstelle, Lageranzeige, Buchungen, Geräteanfragen und lokalen Track-Store; synthetischer Host-Test prüft die Abfolge. Alte Rehearsal-Bundles bleiben isoliert.
+- [ ] Noch nicht vollständig angebunden: Benutzerverwaltung (Liste/Rollen/Aktivstatus und kontrollierte Neuanlage), Kundenplaner-Ansicht, Artikel-/Konfigurations-Löschen/Archivieren, native Offline-Lager-Queue und lokale Aufgaben (manuelle Einträge/Sync-Aufgaben), Datenübernahme, Erstadmin-Dialog. Die reine Source-Check-Hülle verhindert absichtlich das Erzeugen verwaister neuer Firebase-Konten. Diese Hülle ist kein auslieferbarer Ersatz.
+- [ ] Echte Firebase-Anmeldung, Registrierung der geprüften Native-Bridge in einem korrekt signierten Kandidaten, echte Geräteprüfung und vollständige Funktionsparität.
+
+Lokaler Stand: 186 Tests grün, Source-only Shell gebaut und Inline-JS syntaktisch geprüft. CI für Source-Check vorgesehen. Keine Kosten und kein Livezugriff.

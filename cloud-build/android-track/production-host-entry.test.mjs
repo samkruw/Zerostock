@@ -1,0 +1,60 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+import vm from 'node:vm';
+import {createHash,webcrypto,randomUUID} from 'node:crypto';
+import {productionHostCheckConfig} from './production-host-config.mjs';
+const bundle=await build({entryPoints:[new URL('./production-host-entry.mjs',import.meta.url).pathname],bundle:true,format:'iife',write:false,
+  define:{__ZEROSTOCK_TRACK_CONFIG__:JSON.stringify(productionHostCheckConfig)},plugins:[{name:'local-host-fixtures',setup(build){
+    build.onResolve({filter:/^(@capacitor|@aparajita)\//},args=>({path:args.path,namespace:'native'}));
+    build.onLoad({filter:/.*/,namespace:'native'},()=>({contents:`export const Capacitor={getPlatform:()=> 'android'};export const registerPlugin=name=>{bridge.plugins.push(name);return bridge.native;};export const SecureStorage={};`}));
+    build.onResolve({filter:/\.\/(ui|store|media|migration|grant-editor)\.mjs$|\.\.\/device-access\/approval-ui\.mjs$/},args=>({path:args.path,namespace:'view'}));
+    build.onLoad({filter:/.*/,namespace:'view'},()=>({contents:`
+      export function mountTrack(){return ()=>{};}
+      export function createTrackStore(options){bridge.localDetails=options.localDetails;return {sync:async()=>({}),getOrder:async()=>null};}
+      export function createMedia(){return {dispose(){}};}
+      export function attachGrantEditor(){return ()=>{};}
+      export function attachZeroStockDeviceAccess({client,onApproved}){bridge.approval=client;bridge.onApproved=onApproved;return ()=>{};}
+    `}));
+  }}]});
+function setup(){
+  const project=productionHostCheckConfig.productionProjectId,origin=new URL(productionHostCheckConfig.endpoint).origin;
+  const element=()=>({children:[],listeners:{},classList:{contains:()=>false},append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;},addEventListener(n,f){this.listeners[n]=f;},setAttribute(){},insertAdjacentElement(_,e){this.after=e;}});
+  const nodes=Object.fromEntries(['appShell','containerTrackView','calculatePlan','planRef','planInstruction'].map(id=>[id,element()]));
+  const user={uid:'staff',getIdToken:async()=> 'synthetic-token'},state={firebase:{auth:{app:{options:{projectId:project}},currentUser:user}},connected:false,productionDeviceApproved:false,cartons:[],movements:[]};
+  const bridge={plugins:[],calls:[],status:'pending',stock:0,published:0,native:{publicIdentity:async()=>({deviceId:'A'.repeat(43),publicKey:'B'.repeat(122),deviceLabel:'Testgerät'}),sign:async()=>({signature:'fixture-signature'})}};
+  const window={addEventListener(){}};let refresh,pending;
+  const fetch=async(url,init)=>{
+    assert.equal(new URL(url).origin,origin);assert.equal(init.redirect,'error');bridge.calls.push(new URL(url).pathname);
+    if(url.endsWith('/session'))return Response.json({uid:'staff',role:'employee',name:'Demo',active:true});
+    const {message}=JSON.parse(init.body);const data=JSON.parse(message);
+    if(url.endsWith('/device-approvals'))return Response.json({status:bridge.status});
+    if(bridge.status!=='approved')return new Response(null,{status:403});
+    if(url.endsWith('/track'))return Response.json(data.action==='authorize'?{uid:'staff',issuedAt:Date.now(),expiresAt:Date.now()+10000,permissions:{read:true,write:true,photos:true,export:true,import:true}}:{records:[],events:[]});
+    assert.ok(url.endsWith('/warehouse'));
+    if(data.action==='prepare'){pending=JSON.parse(data.body);return Response.json({projectId:project,uid:'staff',browserId:data.browserId,bodyHash:createHash('sha256').update(data.body).digest('base64url'),challengeId:'A'.repeat(43),expiresAt:Date.now()+10000});}
+    if(pending.type==='opening'){bridge.stock+=pending.qty;return Response.json({status:'booked',movementId:'opening-'+pending.operationId,stock:bridge.stock});}
+    return Response.json({status:'snapshot',cartons:[{id:'box',stock:bridge.stock}],movements:[],instructions:[]});
+  };
+  const sandbox={bridge,window,document:{hidden:false,getElementById:id=>nodes[id],querySelectorAll:()=>[],createElement:element,addEventListener(){}},structuredClone,Date,URL,AbortController,AbortSignal,navigator:{onLine:true},setTimeout:()=>1,clearTimeout(){},crypto:{subtle:webcrypto.subtle,randomUUID},TextEncoder,btoa,fetch,performance};
+  vm.runInNewContext(bundle.outputFiles[0].text,sandbox);
+  const shell={state:()=>state,epoch:()=>1,currentView:()=> 'dashboard',show(){},toast(){},
+    productionProfile(_user,p,approved){state.user=p;state.connected=approved;state.productionDeviceApproved=approved;refresh?.();if(approved)void window.zeroStockWarehouseDisplay.start();else window.zeroStockWarehouseDisplay.stop();},
+    productionLock(){state.user=null;state.connected=false;state.productionDeviceApproved=false;window.zeroStockWarehouseDisplay?.stop();},
+    showWarehouse(snapshot){bridge.published++;state.cartons=snapshot.cartons;},hideWarehouse(){state.cartons=[];}};
+  refresh=window.startZeroStockTrack(shell);return {bridge,state,window,user,refresh};
+}
+test('actual source-only host entry selects native production plugin and guarded clients only after device approval',async()=>{
+ const f=setup();await f.window.zeroStockProductionSession.start(f.user);await new Promise(setImmediate);
+ assert.ok(f.bridge.plugins.includes('TrackProductionDevice'));assert.equal(f.state.productionDeviceApproved,false);
+ assert.equal(f.bridge.calls.includes('/warehouse'),false);assert.equal(f.bridge.localDetails,true);
+ f.bridge.status='approved';await f.window.zeroStockProductionSession.refresh();await new Promise(setImmediate);
+ assert.equal(f.state.productionDeviceApproved,true);assert.ok(f.bridge.published>0);
+ const receipt=await f.window.zeroStockWarehouseOpening({articleId:'box',operationId:randomUUID(),qty:1},'staff');assert.equal(receipt.stockAfter,1);
+ f.bridge.status='revoked';await f.window.zeroStockProductionSession.refresh();assert.equal(f.state.productionDeviceApproved,false);assert.equal(f.state.cartons.length,0);
+});
+test('ordinary rehearsal host bundle never contains the production bridge registration or Worker origin',async()=>{
+  const result=await build({entryPoints:[new URL('./host.mjs',import.meta.url).pathname],bundle:true,format:'iife',write:false,
+    define:{__ZEROSTOCK_TRACK_CONFIG__:JSON.stringify({endpoint:'https://warehouse-staging.zerostock.invalid/track',warehouseStageProjectId:'demo-zerostock-device-approval',warehouseStaging:true})}});
+  assert.doesNotMatch(result.outputFiles[0].text,/TrackProductionDevice|zerostock-v6-produktiv\.blackwhitereligion\.workers\.dev/);
+});
