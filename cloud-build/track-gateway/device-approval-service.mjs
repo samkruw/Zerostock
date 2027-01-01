@@ -6,7 +6,7 @@ import {fail,validId} from './policy.mjs';
 const domain='zerostock.device-approval.v1';
 const keyFormat=/^[A-Za-z0-9_-]{43}$/;
 const signatureFormat=/^[A-Za-z0-9_-]{86,108}$/;
-const actions=new Set(['request','status','list','approve','revoke']);
+const actions=new Set(['request','status','list','approve','revoke','users.list','users.update','users.register']);
 const requestMs=15*60*1000;
 const proofMs=90000;
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -45,7 +45,7 @@ function signatureIsValid(key,platform,payload,encoded){
 // The adapter verifies current Firebase identity and makes a single atomic
 // transaction across profiles, device approvals, audit and replay records.
 // No public route, live storage binding or bootstrap bypass is created here.
-export function createDeviceApprovalService({projectId,verifyIdToken,repository,now=Date.now,allowedPlatforms=['android','browser'],allowUnregisteredAndroidStatus=false}){
+export function createDeviceApprovalService({projectId,verifyIdToken,repository,now=Date.now,allowedPlatforms=['android','browser'],allowUnregisteredAndroidStatus=false,enableUserManagement=false,lookupProductionUser}){
   if(typeof projectId!=='string'||!/^[a-z][a-z0-9-]{4,62}$/.test(projectId))throw Error('Missing device approval project.');
   return async function execute({idToken,message,signature,platform}){
     if(typeof idToken!=='string'||!idToken||idToken.length>16000||typeof message!=='string'||
@@ -54,12 +54,14 @@ export function createDeviceApprovalService({projectId,verifyIdToken,repository,
     const enrollmentId=deviceEnrollmentKey(uid,e.deviceId),nonceKey=hash(uid+'\n'+e.nonce),executionId=randomUUID();
     const requestId=randomUUID(),code=String(randomInt(0,1000000)).padStart(6,'0');
     const payload=approvalProofPayload(projectId,uid,idToken,message);
-    return repository.transact(state=>{
+    const outcome=await repository.transact(state=>{
       const profile=own(state.users,uid);requireStaff(profile);
       state.devices??={};state.openDeviceRequests??={};state.deviceApprovalNonces??={};state.deviceApprovalAudit??={};
       const device=own(state.devices,enrollmentId),pending=own(state.openDeviceRequests,enrollmentId);
       const approvalStatus=device?.active===true?'approved':device?.active===false?'revoked':null;
-      const adminAction=['list','approve','revoke'].includes(e.action);
+      const userAction=['users.list','users.update','users.register'].includes(e.action);
+      if(userAction&&(!enableUserManagement||platform!=='android'))fail(403,'Geschützte Benutzerverwaltung nicht verfügbar.');
+      const adminAction=userAction||['list','approve','revoke'].includes(e.action);
       if(adminAction&&(profile.role!=='admin'||approvalStatus!=='approved'))fail(403,'Freigegebenes Admin-Gerät erforderlich.');
       let identity=device||pending;
       if(adminAction&&platform==='browser')fail(403,'Pilotverwaltung nur auf dem Admin-Handy.');
@@ -90,6 +92,36 @@ export function createDeviceApprovalService({projectId,verifyIdToken,repository,
         if(open.length>=300||open.filter(row=>row.uid===uid).length>=2)fail(429,'Zu viele offene Freigabeanfragen.');
         state.openDeviceRequests[enrollmentId]={...identity,requestId,code,expiresAt:time+requestMs};
         return {status:'pending',code,expiresAt:time+requestMs};
+      }
+      if(e.action==='users.register'){
+        const {uid:targetUid,email,name,role,language}=e.input;
+        if(Object.keys(e.input).length!==5||typeof targetUid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(targetUid)||targetUid===uid||
+           typeof email!=='string'||email!==email.trim().toLowerCase()||email.length>254||!/^([^\s@]+)@([^\s@]+)\.([^\s@]+)$/.test(email)||
+           typeof name!=='string'||!name.trim()||name!==name.trim()||name.length>120||/[\p{Cc}\p{Cf}]/u.test(name)||
+           !['admin','employee','customer'].includes(role)||!['de','en'].includes(language))fail(400,'Ungültige Benutzerregistrierung.');
+        if(typeof lookupProductionUser!=='function')fail(503,'Kontoprüfung nicht verfügbar.');
+        return {registration:{uid:targetUid,email,name,role,language}};
+      }
+      if(e.action==='users.list'){
+        if(Object.keys(e.input).length)fail(400,'Ungültige Benutzerabfrage.');
+        const rows=Object.entries(state.users);
+        if(rows.length>500)fail(429,'Benutzerlimit erreicht.');
+        const clean=(value,max)=>typeof value==='string'?value.replace(/[\p{Cc}\p{Cf}]/gu,'').slice(0,max):'';
+        return {users:rows.map(([id,row])=>({id:validId(id),name:clean(row?.name,120),email:clean(row?.email,254),
+          role:['admin','employee','customer'].includes(row?.role)?row.role:'unknown',active:row?.active===true}))};
+      }
+      if(e.action==='users.update'){
+        const {uid:targetUid,role,active,expectedRole,expectedActive}=e.input;
+        const roles=['admin','employee','customer'];
+        if(Object.keys(e.input).some(k=>!['uid','role','active','expectedRole','expectedActive'].includes(k))||
+           typeof targetUid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(targetUid)||!roles.includes(expectedRole)||typeof expectedActive!=='boolean'||
+           (role===undefined&&active===undefined)||(role!==undefined&&!roles.includes(role))||(active!==undefined&&typeof active!=='boolean'))fail(400,'Ungültige Benutzeränderung.');
+        if(targetUid===uid)fail(403,'Eigenes Konto kann hier nicht verändert werden.');
+        const target=own(state.users,targetUid);
+        if(!target||target.role!==expectedRole||target.active!==expectedActive)fail(409,'Benutzerprofil wurde geändert.');
+        state.users[targetUid]={...target,...(role===undefined?{}:{role}),...(active===undefined?{}:{active}),updatedAt:time};
+        audit(state,{action:'user-update',targetId:targetUid,uid,time,executionId});
+        return {status:'updated'};
       }
       if(e.action==='list'){
         const requests=Object.values(state.openDeviceRequests)
@@ -122,6 +154,28 @@ export function createDeviceApprovalService({projectId,verifyIdToken,repository,
       state.devices[targetId]={...state.devices[targetId],active:false,revokedAt:time,revokedBy:uid};
       audit(state,{action:'revoke',targetId,uid,time,executionId});
       return {status:'revoked'};
+    });
+    if(e.action!=='users.register')return outcome;
+    // Only a transaction-confirmed Android admin reaches this account lookup.
+    // No identity creation or password access with the server account. After
+    // external lookup, re-authorize against current atomic roles and devices.
+    const registration=outcome.registration,observed=await lookupProductionUser(registration.uid);
+    if(!observed||observed.uid!==registration.uid||observed.email!==registration.email||observed.disabled===true)fail(403,'Firebase-Konto stimmt nicht überein.');
+    return repository.transact(state=>{
+      const checkedAt=now(),actor=own(state.users,uid),device=own(state.devices,enrollmentId),nonce=own(state.deviceApprovalNonces,nonceKey);
+      if(!staff(actor)||actor.role!=='admin'||device?.active!==true||device.platform!=='android'||device.uid!==uid||device.deviceId!==e.deviceId||
+         !nonce||nonce.owner!==executionId||nonce.expiresAt<=checkedAt||e.issuedAt<checkedAt-proofMs||
+         !signatureIsValid(publicKey(device,e.deviceId),'android',payload,signature))fail(403,'Freigegebenes Admin-Gerät erforderlich.');
+      const existing=own(state.users,registration.uid);
+      if(existing){
+        if(existing.active===true&&['email','name','role','language'].every(key=>existing[key]===registration[key]))return {status:'duplicate'};
+        fail(409,'Benutzerprofil existiert bereits.');
+      }
+      if(Object.keys(state.users).length>=500||Object.entries(state.users).some(([id,row])=>id!==registration.uid&&String(row?.email||'').toLowerCase()===registration.email))fail(409,'Benutzerprofil konnte nicht angelegt werden.');
+      const {uid:target,...profile}=registration;
+      state.users[target]={...profile,active:true,createdAt:checkedAt,createdBy:uid};
+      audit(state,{action:'user-register',targetId:target,uid,time:checkedAt,executionId});
+      return {status:'registered'};
     });
   };
 }

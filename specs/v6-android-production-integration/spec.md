@@ -27,3 +27,9 @@ Die neue, getrennte `production-host-entry.mjs` bindet bestehende native App-Obe
 - [ ] Echte Firebase-Anmeldung, Registrierung der geprüften Native-Bridge in einem korrekt signierten Kandidaten, echte Geräteprüfung und vollständige Funktionsparität.
 
 Lokaler Stand: 186 Tests grün, Source-only Shell gebaut und Inline-JS syntaktisch geprüft. CI für Source-Check vorgesehen. Keine Kosten und kein Livezugriff.
+
+## Benutzerverwaltung (weiterer isolierter Schritt)
+- [x] Nur aktive, freigegebene Android-Admins können Benutzerliste, Rollen-/Aktivstatusänderungen und kontrollierte Profilanlage ausführen. Keine Selbständerung, veraltete Rollenstände werden abgewiesen.
+- [x] Neue Profile werden erst nach unabhängiger Firebase-UID/E-Mail-Prüfung mit Viewer-Scope und erneuter atomarer Admin-/Geräteprüfung gespeichert. Wiederholung ist idempotent. Keine Gerätefreigabe durch Registrierung.
+- [x] Android-Host nutzt signierte Clients für die bestehende Benutzerübersicht und die Benutzeranlage. Bei temporärem Profilfehler bleibt die UID im verschlüsselten lokalen Speicher; kein zweites Anlegen oder Mail vor Profilbestätigung. Unklare Firebase-Kontoanlage blockiert statt blind zu wiederholen.
+- [ ] Reale Firebase-Erstellung und Einrichtungs-Mail in einer separat genehmigten Testumgebung abnehmen; unklare Kontoanlage mit verlorenem UID-Ergebnis erfordert kontrollierten Operator-Abgleich. Keine Änderung der bestehenden Viewer-Rechte, kein echter Mailversand in dieser Prüfung.

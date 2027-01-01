@@ -50,3 +50,18 @@ test('production Firebase reads only the verified user path under warehouseV6, n
   assert.equal(res.status,200);assert.deepEqual(await res.json(),{uid:'demo-user',name:'Demo',role:'employee',active:true});
   assert.equal(requests.length,4);assert.equal(requests.at(-1)[1],'/warehouseV6/users/demo-user.json');
 });
+test('new profile account lookup uses the existing Firebase viewer scope and exact UID, no account creation or db write',async()=>{
+ const rsa=generateKeyPairSync('rsa',{modulusLength:2048});
+ const env={...enabled,TRACK_FIREBASE_SERVICE_ACCOUNT_JSON:JSON.stringify({type:'service_account',project_id:project,client_email:'zerostock-v6-gateway@'+project+'.iam.gserviceaccount.com',private_key:rsa.privateKey.export({format:'pem',type:'pkcs8'})})};
+ const calls=[];const fb=createWorkerFirebase(env,{production:true,request:async(url,opts)=>{
+   const u=new URL(url);calls.push(url);assert.equal(opts.redirect,'manual');
+   if(u.hostname==='oauth2.googleapis.com'){
+     const assertion=opts.body.get('assertion'),claims=JSON.parse(Buffer.from(assertion.split('.')[1],'base64url'));
+     assert.equal(claims.scope,'https://www.googleapis.com/auth/identitytoolkit');return Response.json({access_token:'fixture',expires_in:3600});
+   }
+   assert.equal(url,'https://identitytoolkit.googleapis.com/v1/projects/'+project+'/accounts:lookup');assert.equal(opts.method,'POST');assert.deepEqual(JSON.parse(opts.body),{localId:['new-user']});
+   return Response.json({users:[{localId:'new-user',email:'New@example.invalid',disabled:false,passwordHash:'never return'}]});
+ }});
+ assert.deepEqual(await fb.lookupProductionUser('new-user'),{uid:'new-user',email:'new@example.invalid',disabled:false});
+ assert.equal(calls.length,2);await assert.rejects(fb.lookupProductionUser('../bad'),{status:403});assert.equal(calls.length,2);
+});

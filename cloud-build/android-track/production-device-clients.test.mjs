@@ -13,13 +13,13 @@ function device(uid){
   return {uid,deviceId,publicKey,entry:{uid,active:true,publicKey},native:{publicIdentity:async()=>({deviceId,publicKey,deviceLabel:'Testgerät'}),sign:async({payload})=>({signature:sign('sha256',Buffer.from(payload),k.privateKey).toString('base64url')})}};
 }
 function fixture(){
-  const admin=device('admin'),staff=device('staff');let epoch=1,version=1;
+  const admin=device('admin'),staff=device('staff');let epoch=1,version=1,lookupCalls=0,onLookup;
   let state={users:{admin:{active:true,role:'admin',name:'Admin'},staff:{active:true,role:'employee',name:'Staff'}},containerTrack:{pilotDevices:{[deviceEnrollmentKey(admin.uid,admin.deviceId)]:admin.entry}}};
   const repo=createRestTrackRepository(async(path,opts)=>{
     assert.equal(path,'warehouseV6');if(opts.method==='GET')return Response.json(state,{headers:{etag:String(version)}});
     if(opts.headers['If-Match']!==String(version))return new Response(null,{status:412});state=JSON.parse(opts.body);version++;return new Response(null,{status:200});
   },{accessPilot:true,productionState:true});
-  const worker=createProductionWorker({createFirebase:()=>({projectId:project,approvalRepository:repo,verifyIdToken:async uid=>{assert.ok(['admin','staff'].includes(uid));return {uid};},readOwnProfile:async uid=>state.users[uid]})});
+  const worker=createProductionWorker({createFirebase:()=>({projectId:project,approvalRepository:repo,verifyIdToken:async uid=>{assert.ok(['admin','staff'].includes(uid));return {uid};},readOwnProfile:async uid=>state.users[uid],lookupProductionUser:async uid=>{lookupCalls++;onLookup?.();return uid==='new-user'?{uid,email:'new@example.invalid',disabled:false}:null;}})});
   const env={TRACK_PROJECT_ID:project,TRACK_DATABASE_URL:productionDatabaseURL,ZS_WORKER_ORIGIN:origin,ZS_ANDROID_ACCESS:'enabled'};
   const calls=[];
   const options=d=>({getAuth:()=>d.auth??= {app:{options:{projectId:project}},currentUser:{uid:d.uid,getIdToken:async()=>d.uid}},getEpoch:()=>epoch,native:d.native,request:async(url,init)=>{
@@ -27,7 +27,7 @@ function fixture(){
     return worker.fetch(new Request(url,{...init,headers:{...init.headers,Origin:'https://localhost'}}),env);
   }});
   const A=createProductionDeviceClients(options(admin)),S=createProductionDeviceClients(options(staff));
-  return {A,S,admin,staff,calls,options,renew:()=>{epoch++;},root:()=>state};
+  return {A,S,admin,staff,calls,options,renew:()=>{epoch++;},root:()=>state,lookupCalls:()=>lookupCalls,onLookup:fn=>{onLookup=fn;}};
 }
 test('new Android can read own profile, request device, receive admin approval and use only assigned Track permissions',async()=>{
   const f=fixture();assert.equal((await f.S.profile('staff')).role,'employee');
@@ -73,4 +73,36 @@ test('production client flow books delivery and new serial return exactly once w
   assert.equal(f.root().cartons['400'].stock,1);
   assert.equal(Object.keys(f.root().movements).length,3);
   assert.doesNotMatch(JSON.stringify(f.root()),/local\/secret|LOCAL-NOTE/);
+});
+test('approved Android admin can list and atomically update users; employee cannot manage accounts',async()=>{
+  const f=fixture(),a=f.A,s=f.S;
+  await assert.rejects(s.users.list(),{status:403});
+  const users=await a.users.list();assert.deepEqual(users.users.map(u=>u.id).sort(),['admin','staff']);
+  await assert.rejects(a.users.update({uid:'admin',role:'employee',expectedRole:'admin',expectedActive:true}),{status:403});
+  await assert.rejects(a.users.update({uid:'staff',role:'admin',expectedRole:'customer',expectedActive:true}),{status:409});
+  const changed=await a.users.update({uid:'staff',active:false,expectedRole:'employee',expectedActive:true});assert.equal(changed.status,'updated');
+  assert.equal(f.root().users.staff.active,false);
+  await assert.rejects(s.approval.status(),{status:403});
+  await a.users.update({uid:'staff',role:'admin',active:true,expectedRole:'employee',expectedActive:false});
+  assert.equal(f.root().users.staff.role,'admin');assert.equal(f.root().users.staff.active,true);
+  assert.equal(f.root().users.admin.role,'admin');
+});
+
+test('registration requires an approved admin, independently identified Firebase account and no existing profile overwrite',async()=>{
+ const f=fixture(),input={uid:'new-user',email:'new@example.invalid',name:'Neu',role:'employee',language:'de'};
+ await assert.rejects(f.S.users.register(input),{status:403});assert.equal(f.lookupCalls(),0);
+ await assert.rejects(f.A.users.register({...input,email:'another@example.invalid'}),{status:403});
+ assert.equal(f.root().users['new-user'],undefined);
+ assert.equal((await f.A.users.register(input)).status,'registered');
+ assert.equal((await f.A.users.register(input)).status,'duplicate');
+ assert.equal(f.root().users['new-user'].email,input.email);
+ assert.equal(f.root().users['new-user'].active,true);
+ assert.equal(Object.values(f.root().containerTrack.pilotDevices).some(row=>row.uid==='new-user'),false);
+ await assert.rejects(f.A.users.register({...input,role:'admin'}),{status:409});
+ assert.equal(f.root().users['new-user'].role,'employee');
+});
+test('admin revocation during external account lookup cannot create a profile',async()=>{
+ const f=fixture();f.onLookup(()=>{f.root().users.admin.active=false;});
+ await assert.rejects(f.A.users.register({uid:'new-user',email:'new@example.invalid',name:'Neu',role:'employee',language:'de'}),{status:403});
+ assert.equal(f.root().users['new-user'],undefined);
 });

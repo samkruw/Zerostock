@@ -176,8 +176,17 @@ async function connectDb(user){
   if(!protectedSession||S.firebase?.auth?.currentUser!==user){authView('authNoRole');return;}
   await protectedSession.start(user);
 }`);
-    replaceRange('function subscribe(){','async function loadFirebaseModules()',`function subscribe(){clearSubs();
-  if(S.productionDeviceApproved===true&&canWrite())window.zeroStockWarehouseDisplay?.start();
+    replaceRange('function subscribe(){','async function loadFirebaseModules()',`async function refreshProtectedUsers(){
+  const user=S.firebase?.auth?.currentUser,epoch=sessionEpoch;
+  const current=()=>S.firebase?.auth?.currentUser===user&&sessionEpoch===epoch&&S.productionDeviceApproved===true&&isAdmin();
+  if(!current()||!window.zeroStockProductionUsers){S.users=[];renderUsers();return;}
+  try{const result=await window.zeroStockProductionUsers.list();if(!current())return;
+    if(!Array.isArray(result?.users)||result.users.length>500)throw Error('Benutzerliste ungültig.');
+    S.users=result.users;renderUsers();
+  }catch{if(current()){S.users=[];renderUsers();}}
+}
+function subscribe(){clearSubs();
+  if(S.productionDeviceApproved===true&&canWrite()){window.zeroStockWarehouseDisplay?.start();if(isAdmin())void refreshProtectedUsers();}
   else hideProtectedWarehouse('locked');
 }`);
     replaceRange('async function loadFirebaseModules()','async function handleAuthStateChange(user){',`async function loadFirebaseModules(){
@@ -188,9 +197,22 @@ async function connectDb(user){
     result=insertOnce(result,'S.firebase={...U,...R,app,auth};','S.firebase={...U,app,auth};');
     result=insertOnce(result,'sessionEpoch++;window.zeroStockTrackRefresh?.();profileRevision++;',
       'sessionEpoch++;window.zeroStockProductionSession?.stop();window.zeroStockTrackRefresh?.();profileRevision++;');
-    result=insertOnce(result,'async function createZeroStockUser(){',`async function createZeroStockUser(){
-  // A source-only host check must never create an orphan Firebase account.
-  authError('userCreateError','Produktive Benutzerverwaltung noch nicht angebunden.');return;`);
+    result=insertOnce(result,"await S.firebase.update(S.firebase.ref(S.db,`users/${uid}`),{role,updatedAt:Date.now()});",`const old=S.users.find(x=>x.id===uid);if(!old||!S.productionDeviceApproved||!window.zeroStockProductionUsers)throw Error('Freigegebenes Admin-Gerät erforderlich.');
+      await window.zeroStockProductionUsers.update({uid,role,expectedRole:old.role,expectedActive:old.active});await refreshProtectedUsers();`);
+    result=insertOnce(result,"await S.firebase.update(S.firebase.ref(S.db,`users/${uid}`),{active,updatedAt:Date.now()});",`if(!S.productionDeviceApproved||!window.zeroStockProductionUsers)throw Error('Freigegebenes Admin-Gerät erforderlich.');
+      await window.zeroStockProductionUsers.update({uid,active,expectedRole:u.role,expectedActive:u.active});await refreshProtectedUsers();`);
+    replaceRange('async function createZeroStockUser(){','function movementLabel',`async function createZeroStockUser(){
+  const btn=$('createUserBtn');if(btn)btn.disabled=true;authError('userCreateError','');
+  try{
+    if(!isAdmin()||!S.productionDeviceApproved||!S.connected||!window.zeroStockProductionUserSetup)throw Error('Freigegebenes Admin-Gerät erforderlich.');
+    const name=$('uName').value.trim(),email=$('uEmail').value.trim().toLowerCase(),role=$('uRole').value,language=$('uLanguage').value;
+    await window.zeroStockProductionUserSetup({name,email,role,language});
+    await refreshProtectedUsers();closeAll();toast('✓ ZeroStock','Benutzer angelegt. Einrichtungs-Mail wurde ausgelöst.');
+  }catch(e){
+    const messages={USER_SETUP_PENDING:'Zuerst die offene Benutzeranlage mit denselben Angaben abschliessen.',USER_SETUP_UNKNOWN:'Kontoanlage unklar. Firebase-Konto muss vor erneutem Anlegen geprüft werden.',USER_SETUP_EXISTS:'Benutzerprofil existiert bereits.',USER_SETUP_INVALID:'Name, E-Mail und Rolle prüfen.',USER_SETUP_DENIED:'Freigegebenes Admin-Gerät erforderlich.'};
+    authError('userCreateError',messages[e?.code]||'Benutzeranlage nicht vollständig bestätigt. Mit denselben Angaben erneut prüfen.');
+  }finally{if(btn)btn.disabled=false;}
+}`);
   }
   result = insertOnce(result, '</body>', `<script src="./container-track.js"></script>
 <script>

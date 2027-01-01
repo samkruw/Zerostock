@@ -34,6 +34,14 @@ export function createProductionDeviceClients({getAuth,getEpoch,native,request=f
     return client[action](input);
   }
   const approval={status:()=>approvalCall('status'),request:()=>approvalCall('request'),list:()=>approvalCall('list'),approve:id=>approvalCall('approve',id),revoke:id=>approvalCall('revoke',id)};
+  async function userAdminCall(action,input={}){
+    const s=session(),token=await s.user.getIdToken();s.check();
+    if(typeof token!=='string'||!token||token.length>16000||/\s/.test(token))throw error(401);
+    const key=await s.identity(),message=JSON.stringify({action,input,deviceId:key.deviceId,nonce:crypto.randomUUID(),issuedAt:Date.now()});
+    const signature=await s.sign(JSON.stringify(['zerostock.device-approval.v1',project,s.uid,token,message]));
+    return s.send('/device-approvals',token,{message,signature});
+  }
+  const users={list:()=>userAdminCall('users.list'),update:input=>userAdminCall('users.update',input),register:input=>userAdminCall('users.register',input)};
   async function trackRequest(action,input={}){
     if(!['authorize','list','sync','getGrants','setGrants','correctJobDate'].includes(action))throw error(400);
     const s=session();const token=await s.user.getIdToken();s.check();
@@ -63,5 +71,5 @@ export function createProductionDeviceClients({getAuth,getEpoch,native,request=f
   }
   const track={request:trackRequest,authorize,async approve(name){const grant=await authorize();if(!names.includes(name)||grant.permissions[name]!==true)throw error();return grant;},list,sync:input=>trackRequest('sync',input)};
   const warehouse=createProductionAndroidWarehouseTransport({getAuth,getEpoch,native:{publicIdentity:()=>native.publicIdentity(),sign:async payload=>(await native.sign({payload})).signature},request});
-  return {profile:createProductionSessionClient({getAuth,getEpoch,request}),approval,track,warehouse};
+  return {profile:createProductionSessionClient({getAuth,getEpoch,request}),approval,track,warehouse,users};
 }

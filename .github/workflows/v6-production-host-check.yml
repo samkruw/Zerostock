@@ -34,5 +34,5 @@ jobs:
           node --check "$out/container-track.js"
           cd "$GITHUB_WORKSPACE"
           ln -s "$src/node_modules" node_modules
-          node --experimental-sqlite --test cloud-build/android-track/production-host-{entry,inject,session}.test.mjs cloud-build/android-track/{host,gateway-client}.test.mjs cloud-build/track-gateway/{android-warehouse-sync,track-warehouse-movement}.test.mjs
+          node --experimental-sqlite --test cloud-build/android-track/production-host-{entry,inject,session}.test.mjs cloud-build/android-track/production-user-setup.test.mjs cloud-build/android-track/{host,gateway-client}.test.mjs cloud-build/track-gateway/{android-warehouse-sync,track-warehouse-movement}.test.mjs
           echo 'Source-only host integrated and locally tested; no signed APK or artifact distribution.'

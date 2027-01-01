@@ -14,8 +14,11 @@ test('source-only production host uses guarded profile, role/device status and i
  assert.doesNotMatch(candidate,/\?auth=\$\{encodeURIComponent\(token\)\}/);
  assert.match(candidate,/S\.firebase=\{\.\.\.U,app,auth\}/);
  assert.match(candidate,/productionProfile:applyProductionHostProfile,productionLock:lockProductionHost/);
- assert.match(part(candidate,'async function createZeroStockUser(){','function movementLabel'),/Produktive Benutzerverwaltung noch nicht angebunden/);
+ assert.match(part(candidate,'async function createZeroStockUser(){','function movementLabel'),/zeroStockProductionUserSetup/);
+ assert.doesNotMatch(part(candidate,'async function createZeroStockUser(){','function movementLabel'),/S\.firebase\.set|createUserWithEmailAndPassword/);
  assert.match(candidate,/zeroStockWarehouseStaging/);
+ assert.match(part(candidate,'async function changeUserRole(uid,role)','async function sendUserReset'),/zeroStockProductionUsers.update/);
+ assert.doesNotMatch(part(candidate,'async function changeUserRole(uid,role)','async function sendUserReset'),/S\.firebase\.update/);
 });
 test('ordinary rehearsal and pilot are not changed by production host mode',()=>{
  assert.equal(isProductionHostCheck(productionHostCheckConfig),true);

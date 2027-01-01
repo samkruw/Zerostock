@@ -156,13 +156,22 @@ export function createWorkerFirebase(env,{request=fetch,now=Date.now,production=
     return http(databaseURL+path+'.json'+(exportFormat?'?format=export':''),{method,headers:requestHeaders,body});
   }
 
+  const lookupProductionUser=async uid=>{
+    if(!production||typeof uid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(uid))fail(403,'Account unavailable');
+    const res=await http('https://identitytoolkit.googleapis.com/v1/projects/'+projectId+'/accounts:lookup',{
+      method:'POST',headers:{Authorization:'Bearer '+await accessToken(identityScope),'Content-Type':'application/json'},body:JSON.stringify({localId:[uid]})});
+    if(!res.ok)fail(503,'Account status unavailable');
+    const users=(await boundedJson(res,128*1024)).users;
+    if(!Array.isArray(users)||users.length!==1||users[0]?.localId!==uid||typeof users[0].email!=='string'||users[0].email.length>254||users[0].disabled===true)return null;
+    return {uid,email:users[0].email.trim().toLowerCase(),disabled:false};
+  };
   const readOwnProfile=async uid=>{
     if(!production||typeof uid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(uid))fail(403,'Profile unavailable');
     const res=await rtdb('warehouseV6/users/'+encodeURIComponent(uid));
     if(!res.ok)fail(503,'Profile unavailable');
     return await boundedJson(res,32768);
   };
-  return {projectId,verifyIdToken,...(production?{verifyProductionAdminSession,readOwnProfile}:{}),readProfile:async uid=>{
+  return {projectId,verifyIdToken,...(production?{verifyProductionAdminSession,readOwnProfile,lookupProductionUser}:{}),readProfile:async uid=>{
     const res=await rtdb('users/'+encodeURIComponent(validId(uid)));
     if(!res.ok)fail(503,'Profile unavailable');
     const profile=await boundedJson(res,32768);
