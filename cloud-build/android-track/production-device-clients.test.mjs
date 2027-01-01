@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,generateKeyPairSync,sign,randomUUID} from 'node:crypto';
+import {createProductionSnapshotCache} from './production-snapshot-cache.mjs';
 import {createProductionOfflineLedger} from './production-offline-ledger.mjs';
 import {androidWarehouseSnapshotClient,androidWarehouseMovementClient} from './warehouse-sync.mjs';
 import {createProductionDeviceClients} from './production-device-clients.mjs';
@@ -17,7 +18,11 @@ function device(uid){
 function fixture(){
   const admin=device('admin'),staff=device('staff');let epoch=1,version=1,lookupCalls=0,onLookup;
   let state={users:{admin:{active:true,role:'admin',name:'Admin'},staff:{active:true,role:'employee',name:'Staff'}},containerTrack:{pilotDevices:{[deviceEnrollmentKey(admin.uid,admin.deviceId)]:admin.entry}}};
-  const repo=createRestTrackRepository(async(path,opts)=>{
+  const dbCalls=[];const repo=createRestTrackRepository(async(path,opts)=>{
+    dbCalls.push({path,method:opts.method});
+    if(path.startsWith('warehouseV6/containerTrack/pilotDevices/'))return Response.json(state.containerTrack?.pilotDevices?.[path.split('/').at(-1)]??null);
+    if(path.startsWith('warehouseV6/containerTrack/deviceApproval/browserDevices/'))return Response.json(state.containerTrack?.deviceApproval?.browserDevices?.[path.split('/').at(-1)]??null);
+    if(path.startsWith('warehouseV6/readGate/'))return Response.json(state.readGate?.[path.split('/').at(-1)]??null);
     assert.equal(path,'warehouseV6');if(opts.method==='GET')return Response.json(state,{headers:{etag:String(version)}});
     if(opts.headers['If-Match']!==String(version))return new Response(null,{status:412});state=JSON.parse(opts.body);version++;return new Response(null,{status:200});
   },{accessPilot:true,productionState:true});
@@ -29,7 +34,7 @@ function fixture(){
     return worker.fetch(new Request(url,{...init,headers:{...init.headers,Origin:'https://localhost'}}),env);
   }});
   const A=createProductionDeviceClients(options(admin)),S=createProductionDeviceClients(options(staff));
-  return {A,S,admin,staff,calls,options,renew:()=>{epoch++;},root:()=>state,lookupCalls:()=>lookupCalls,onLookup:fn=>{onLookup=fn;}};
+  return {A,S,admin,staff,calls,dbCalls,options,renew:()=>{epoch++;},root:()=>state,lookupCalls:()=>lookupCalls,onLookup:fn=>{onLookup=fn;}};
 }
 test('new Android can read own profile, request device, receive admin approval and use only assigned Track permissions',async()=>{
   const f=fixture();assert.equal((await f.S.profile('staff')).role,'employee');
@@ -128,7 +133,8 @@ test('customer device approval gates a current aggregate plan and never permits 
    secret:{id:'secret',name:'Hidden inactive',active:false,materials:[{cartonId:'box',qty:1}]}};
  f.root().movements={secret:{serialNumbers:['0003'],note:'PRIVATE'}};
  const plan=await c.customerPlan();
- assert.deepEqual(plan,{instructions:[{id:'P',name:'Packing A',description:'Visible',version:'1.0',kind:'packing',active:true,capacity:4},
+ assert.match(plan.warehouseVersion,/^[a-f0-9-]{36}$/);
+ assert.deepEqual({instructions:plan.instructions},{instructions:[{id:'P',name:'Packing A',description:'Visible',version:'1.0',kind:'packing',active:true,capacity:4},
    {id:'C',name:'Container A',description:'Visible',version:'2',kind:'container',active:true,capacity:3}]});
  assert.doesNotMatch(JSON.stringify(plan),/INTERNAL|0401|0003|PRIVATE|materials|containerId|stock/);
  f.root().cartons.box.stock=2;assert.equal((await c.customerPlan()).instructions[0].capacity,1);
@@ -162,4 +168,20 @@ test('production offline ledger replays original serial chain against actual gua
  const result=await offline.refresh('admin');assert.equal(result.pending,0);assert.equal(f.root().cartons['400'].stock,1);
  assert.equal(Object.keys(f.root().movements).length,3);
  assert.deepEqual(f.root().movements[back].serialOrigins,['move:'+out]);
+});
+
+test('actual Worker projected poll bypasses all root reads for unchanged approved stock',async()=>{
+ const f=fixture(),a=f.A,opts=f.options(f.admin);
+ await a.approval.status();
+ await a.warehouse('admin',{type:'article',mode:'create',articleId:'001',article:'001',name:'Box',location:'TEST',kind:'carton',warn:0,min:0,externalRef:''});
+ const cache=createProductionSnapshotCache({...opts,getRole:()=> 'admin',readGate:a.readGate,read:androidWarehouseSnapshotClient({perform:a.warehouse})});
+ const first=await cache.read('admin');assert.equal(first.cartons[0].stock,0);
+ const rootBefore=f.dbCalls.filter(c=>c.path==='warehouseV6'&&c.method==='GET').length;
+ for(let n=0;n<10;n++){await a.approval.status();await cache.read('admin');}
+ assert.equal(f.dbCalls.filter(c=>c.path==='warehouseV6'&&c.method==='GET').length,rootBefore);
+ const id=randomUUID();await a.warehouse('admin',{type:'opening',articleId:'001',qty:2,operationId:id},'opening-'+id);
+ assert.equal((await cache.read('admin')).cartons[0].stock,2);
+ await a.users.update({uid:'staff',role:'customer',expectedRole:'employee',expectedActive:true});
+ const before=f.dbCalls.filter(c=>c.path==='warehouseV6'&&c.method==='GET').length;
+ await cache.read('admin');assert.equal(f.dbCalls.filter(c=>c.path==='warehouseV6'&&c.method==='GET').length,before);
 });

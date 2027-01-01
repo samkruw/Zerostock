@@ -1,3 +1,4 @@
+import {createProductionReadGate} from './production-read-gate.mjs';
 import {createDeviceApprovalService} from './device-approval-service.mjs';
 import {createApprovalHttpHandler} from './device-approval-http.mjs';
 import {createStagedWarehouseService} from './browser-warehouse-service.mjs';
@@ -10,7 +11,7 @@ import {browserProductionResponse} from './browser-production-http.mjs';
 import {productionSessionHandler} from './production-session-http.mjs';
 
 const androidOrigin='https://localhost';
-const controlledRoutes=new Set(['/track','/warehouse','/device-approvals','/browser-warehouse','/session']);
+const controlledRoutes=new Set(['/track','/warehouse','/device-approvals','/browser-warehouse','/session','/read-gate']);
 const response=(status,body=null)=>new Response(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 
 // Deployment does not imply enablement. The browser booking candidate has a
@@ -31,7 +32,7 @@ export function createProductionWorker({createFirebase=env=>createWorkerFirebase
     const caller=request.headers.get('origin');
     const browserEnabled=env.ZS_BROWSER_ACCESS==='enabled';
     if(pathname==='/browser-warehouse'&&!browserEnabled)return response(503);
-    const browserRoute=pathname==='/browser-warehouse'||pathname==='/device-approvals';
+    const browserRoute=pathname==='/browser-warehouse'||pathname==='/device-approvals'||pathname==='/read-gate';
     const fromBrowser=caller===productionWorkerOrigin;
     if(pathname==='/browser-warehouse'?!fromBrowser:caller!==androidOrigin&&!(browserRoute&&fromBrowser&&browserEnabled))return response(403);
     try{
@@ -46,7 +47,9 @@ export function createProductionWorker({createFirebase=env=>createWorkerFirebase
         const track=createTrackService({verifyIdToken,verifyDevice,atomicProfiles:true,productionSharedOnly:true,repository:{
           transact:work=>repository.transact(state=>work(state.track,state.users))
         }});
+        const gate=createProductionReadGate({projectId,verifyIdToken,readGate:id=>repository.readGate(id),readDevice:(id,platform)=>repository.readGateDevice(id,platform),readOwnProfile});
         handlers={
+          '/read-gate':createApprovalHttpHandler({pathname:'/read-gate',allowedOrigins:[androidOrigin,productionWorkerOrigin],execute:input=>gate({...input,platform:input.origin===productionWorkerOrigin?'browser':'android'})}),
           '/device-approvals':createApprovalHttpHandler({allowedOrigins:[androidOrigin,productionWorkerOrigin],execute:input=>approvals({...input,platform:input.origin===productionWorkerOrigin?'browser':'android'})}),
           '/warehouse':createApprovalHttpHandler({pathname:'/warehouse',allowedOrigins:[androidOrigin],execute:warehouse}),
           '/browser-warehouse':createApprovalHttpHandler({pathname:'/browser-warehouse',allowedOrigins:[productionWorkerOrigin],execute:browserWarehouse}),

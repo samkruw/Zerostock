@@ -13,12 +13,15 @@ let state={cartons:{box:{id:'box',article:'001',name:'Karton',kind:'carton',stoc
   instructions:{packing:{id:'packing',name:'Packing für Kunde',description:'Standard',version:'1.0',kind:'packing',active:true,materials:[{cartonId:'box',qty:2}]}},
   containerTrack:{pilotDevices:{[deviceEnrollmentKey('admin',deviceId)]:{uid:'admin',active:true,publicKey:pub.toString('base64url')}}}},revision=1;
 const repository=createRestTrackRepository(async(path,opts)=>{
+  if(path.startsWith('warehouseV6/containerTrack/pilotDevices/'))return Response.json(state.containerTrack?.pilotDevices?.[path.split('/').at(-1)]??null);
+    if(path.startsWith('warehouseV6/containerTrack/deviceApproval/browserDevices/'))return Response.json(state.containerTrack?.deviceApproval?.browserDevices?.[path.split('/').at(-1)]??null);
+    if(path.startsWith('warehouseV6/readGate/'))return Response.json(state.readGate?.[path.split('/').at(-1)]??null);
   if(path!=='warehouseV6')throw Error('Unexpected database');
   if(opts.method==='GET')return Response.json(state,{headers:{etag:String(revision)}});
   if(opts.headers['If-Match']!==String(revision))return new Response(null,{status:412});
   state=JSON.parse(opts.body);revision++;return new Response(null,{status:200});
 },{accessPilot:true,productionState:true});
-const worker=createProductionWorker({createFirebase:()=>({projectId:project,approvalRepository:repository,verifyIdToken:async uid=>{
+const worker=createProductionWorker({createFirebase:()=>({projectId:project,approvalRepository:repository,readOwnProfile:async uid=>state.users[uid],verifyIdToken:async uid=>{
   if(!['admin','staff','customer'].includes(uid))throw Object.assign(Error(),{status:401});return {uid};
 }})});
 async function admin(action,input={}){

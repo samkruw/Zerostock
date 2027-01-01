@@ -22,7 +22,7 @@ function setup(role='employee'){
   const element=()=>({children:[],listeners:{},classList:{contains:()=>false},append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;},addEventListener(n,f){this.listeners[n]=f;},setAttribute(){},insertAdjacentElement(_,e){this.after=e;}});
   const nodes=Object.fromEntries(['appShell','containerTrackView','calculatePlan','planRef','planInstruction'].map(id=>[id,element()]));
   const user={uid:'staff',getIdToken:async()=> 'synthetic-token'},state={firebase:{auth:{app:{options:{projectId:project}},currentUser:user}},connected:false,productionDeviceApproved:false,cartons:[],movements:[]};
-  const bridge={plugins:[],calls:[],status:'pending',stock:0,published:0,storage:{},booked:new Map(),native:{clock:async()=>({boot:1,elapsed:1000}),publicIdentity:async()=>({deviceId:'A'.repeat(43),publicKey:'B'.repeat(122),deviceLabel:'Testgerät'}),sign:async()=>({signature:'fixture-signature'})}};
+  const bridge={plugins:[],calls:[],status:'pending',warehouseVersion:randomUUID(),stock:0,published:0,storage:{},booked:new Map(),native:{clock:async()=>({boot:1,elapsed:1000}),publicIdentity:async()=>({deviceId:'A'.repeat(43),publicKey:'B'.repeat(122),deviceLabel:'Testgerät'}),sign:async()=>({signature:'fixture-signature'})}};
   const window={addEventListener(){}};let refresh,pending;
   // Crypto digest is asynchronous on real CI runners; the fixture deliberately yields.
   const subtle={digest:async(...args)=>{await new Promise(resolve=>setTimeout(resolve,15));return webcrypto.subtle.digest(...args);}};
@@ -30,17 +30,18 @@ function setup(role='employee'){
     assert.equal(new URL(url).origin,origin);assert.equal(init.redirect,'error');bridge.calls.push(new URL(url).pathname);
     if(url.endsWith('/session'))return Response.json({uid:'staff',role,name:'Demo',active:true});
     const {message}=JSON.parse(init.body);const data=JSON.parse(message);
-    if(url.endsWith('/device-approvals')){if(data.action==='customer.plan'){assert.equal(role,'customer');assert.equal(bridge.status,'approved');return Response.json({instructions:[{id:'P',name:'Packing',description:'',version:'1',kind:'packing',active:true,capacity:3}]});}return Response.json({status:bridge.status});}
+    if(url.endsWith('/read-gate'))return Response.json(bridge.status==='approved'?{status:'approved',role,warehouseVersion:bridge.warehouseVersion}:bridge.status==='revoked'?{status:'revoked'}:{status:'not-projected'});
+    if(url.endsWith('/device-approvals')){if(data.action==='customer.plan'){assert.equal(role,'customer');assert.equal(bridge.status,'approved');return Response.json({warehouseVersion:bridge.warehouseVersion,instructions:[{id:'P',name:'Packing',description:'',version:'1',kind:'packing',active:true,capacity:3}]});}return Response.json({status:bridge.status});}
     if(bridge.status!=='approved')return new Response(null,{status:403});
     if(url.endsWith('/track'))return Response.json(data.action==='authorize'?{uid:'staff',issuedAt:Date.now(),expiresAt:Date.now()+10000,permissions:{read:true,write:true,photos:true,export:true,import:true}}:{records:[],events:[]});
     assert.ok(url.endsWith('/warehouse'));
     if(data.action==='prepare'){pending=JSON.parse(data.body);return Response.json({projectId:project,uid:'staff',browserId:data.browserId,bodyHash:createHash('sha256').update(data.body).digest('base64url'),challengeId:'A'.repeat(43),expiresAt:Date.now()+10000});}
-    if(pending.type==='opening'){bridge.stock+=pending.qty;return Response.json({status:'booked',movementId:'opening-'+pending.operationId,stock:bridge.stock});}
+    if(pending.type==='opening'){bridge.stock+=pending.qty;bridge.warehouseVersion=randomUUID();return Response.json({status:'booked',movementId:'opening-'+pending.operationId,stock:bridge.stock});}
     if(['in','out','shrink'].includes(pending.type)){
       const known=bridge.booked.get(pending.operationId);if(known)return Response.json({status:'duplicate',movementId:pending.operationId,stock:known});
-      bridge.stock+=pending.type==='in'?pending.qty:-pending.qty;bridge.booked.set(pending.operationId,bridge.stock);return Response.json({status:'booked',movementId:pending.operationId,stock:bridge.stock});
+      bridge.stock+=pending.type==='in'?pending.qty:-pending.qty;bridge.warehouseVersion=randomUUID();bridge.booked.set(pending.operationId,bridge.stock);return Response.json({status:'booked',movementId:pending.operationId,stock:bridge.stock});
     }
-    return Response.json({status:'snapshot',cartons:[{id:'box',article:'001',name:'Box',kind:'carton',stock:bridge.stock}],movements:[],instructions:[]});
+    return Response.json({status:'snapshot',warehouseVersion:bridge.warehouseVersion,cartons:[{id:'box',article:'001',name:'Box',kind:'carton',stock:bridge.stock}],movements:[],instructions:[]});
   };
   const sandbox={bridge,window,document:{hidden:false,getElementById:id=>nodes[id],querySelectorAll:()=>[],createElement:element,addEventListener(){}},structuredClone,Date,URL,AbortController,AbortSignal,navigator:{onLine:true},setTimeout:()=>1,clearTimeout(){},crypto:{subtle,randomUUID},TextEncoder,btoa,fetch,performance};
   vm.runInNewContext(bundle.outputFiles[0].text,sandbox);
@@ -102,4 +103,15 @@ test('wired native task functions are available after approved stock read, remai
  assert.equal((await f.window.zeroStockProductionTasks.list('staff')).length,0);
  f.online(true);f.bridge.status='revoked';await f.window.zeroStockProductionSession.refresh();
  await assert.rejects(f.window.zeroStockProductionTasks.list('staff'));
+});
+
+test('unchanged native stock and customer views use only tiny signed gate instead of full warehouse or plan read',async()=>{
+ for(const role of ['employee','customer']){
+  const f=setup(role);f.bridge.status='approved';await f.window.zeroStockProductionSession.start(f.user);await f.bridge.warehouseReady;
+  const root=f.bridge.calls.filter(x=>x==='/warehouse'||x==='/device-approvals').length;
+  await f.window.zeroStockWarehouseDisplay.refresh();
+  assert.equal(f.bridge.calls.filter(x=>x==='/warehouse'||x==='/device-approvals').length,root);
+  f.bridge.warehouseVersion=randomUUID();await f.window.zeroStockWarehouseDisplay.refresh();
+  assert.ok(f.bridge.calls.filter(x=>x==='/warehouse'||x==='/device-approvals').length>root);
+ }
 });

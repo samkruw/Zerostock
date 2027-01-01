@@ -87,7 +87,7 @@ test('browser customers get only approved aggregate planning under both producti
  const list=await (await f.approval(a,'list')).json();
  assert.equal((await f.approval(a,'approve',{requestId:list.requests[0].requestId})).status,200);
  assert.deepEqual(await (await f.approval(c,'status')).json(),{status:'approved',role:'customer'});
- assert.deepEqual(await (await plan()).json(),{instructions:[]});
+ const projected=await (await plan()).json();assert.deepEqual(projected.instructions,[]);assert.match(projected.warehouseVersion,/^[a-f0-9-]{36}$/);
  assert.equal((await f.prepare(c,'{"type":"list"}')).status,403);
  assert.equal((await f.approval(c,'list')).status,403);
  assert.equal((await f.approval(c,'customer.plan',{},origin,{...f.enabled,ZS_BROWSER_ACCESS:'locked'})).status,403);

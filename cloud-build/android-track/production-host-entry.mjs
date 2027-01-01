@@ -5,6 +5,7 @@ import {Capacitor,registerPlugin} from '@capacitor/core';
 import {isProductionHostCheck} from './production-host-config.mjs';
 import {createProductionDeviceClients} from './production-device-clients.mjs';
 import {createProductionHostSession} from './production-host-session.mjs';
+import {createProductionSnapshotCache} from './production-snapshot-cache.mjs';
 import {createProductionOfflineLedger} from './production-offline-ledger.mjs';
 import {androidWarehouseSnapshotClient,androidWarehouseMovementClient} from './warehouse-sync.mjs';
 import {createProductionUserSetup} from './production-user-setup.mjs';
@@ -31,14 +32,17 @@ window.startZeroStockTrack=shell=>{
         return {uid:result.user.uid};
       }finally{if(secondary)try{await U.signOut(secondary);}catch{}try{await A.deleteApp(app);}catch{}}
     },resetPassword:email=>window.ZeroStockFirebaseNative.auth.sendPasswordResetEmail(getAuth(),email)});
+  const stockCache=createProductionSnapshotCache({getAuth,getEpoch,getRole:()=>shell.state().user?.role,readGate:clients.readGate,
+    read:androidWarehouseSnapshotClient({perform:clients.warehouse})});
+  const customerCache=createProductionSnapshotCache({getAuth,getEpoch,getRole:()=>shell.state().user?.role,readGate:clients.readGate,read:()=>clients.customerPlan()});
   const offline=createProductionOfflineLedger({getAuth,getEpoch,native,storage:SecureStorage,
     isOnline:()=>navigator.onLine===true,isForeground:()=>!document.hidden,
     getLiveProfile:()=>({...shell.state().user,approved:shell.state().productionDeviceApproved===true&&shell.state().connected===true}),
-    readSnapshot:androidWarehouseSnapshotClient({perform:clients.warehouse}),
+    readSnapshot:stockCache.read,
     sendMove:androidWarehouseMovementClient({perform:clients.warehouse})});
   const session=createProductionHostSession({getAuth,getEpoch,client:clients,isOnline:()=>navigator.onLine===true,isForeground:()=>!document.hidden,
-    offline,publishOffline:shell.productionOffline,publish:shell.productionProfile,clear:shell.productionLock});
+    offline:{...offline,close(){offline.close();stockCache.clear();}},publishOffline:shell.productionOffline,publish:(user,profile,approved)=>{if(!approved)customerCache.clear();shell.productionProfile(user,profile,approved);},clear:reason=>{customerCache.clear();if(reason==='checking')stockCache.clear();shell.productionLock(reason);}});
   window.zeroStockProductionOfflineQueue=Object.freeze({enqueue:offline.enqueue,review:offline.review});
   window.zeroStockProductionTasks=Object.freeze({list:offline.listTasks,add:offline.addTask,setStatus:offline.setTaskStatus});
-  return start(shell,{clients,session,offline});
+  return start(shell,{clients:{...clients,customerPlan:()=>customerCache.read(getAuth()?.currentUser?.uid)},session,offline});
 };

@@ -13,8 +13,8 @@ try{
   });
   if(config.projectId!=='zerostock-v6-produktiv'||!/^AIza[A-Za-z0-9_-]{20,90}$/.test(config.apiKey)||Object.keys(config).length!==2)throw Error();
   const auth=initializeAuth(initializeApp(config,'zerostock-browser-production'),{persistence:browserSessionPersistence});
-  let mounted,customerMount,epoch=0;
-  const reset=()=>{epoch++;mounted?.dispose();mounted=null;customerMount?.dispose();customerMount=null;result.hidden=true;warehouse.hidden=true;by('warehouseArticle').replaceChildren();by('warehouseStock').textContent='–';by('warehouseSerial').value='';by('warehouseQty').value='1';by('warehouseNotice').textContent='';};
+  let mounted,customerMount,warehouseMount,epoch=0;
+  const reset=()=>{epoch++;mounted?.dispose();mounted=null;customerMount?.dispose();customerMount=null;warehouseMount?.dispose();warehouseMount=null;result.hidden=true;warehouse.hidden=true;by('warehouseArticle').replaceChildren();by('warehouseStock').textContent='–';by('warehouseSerial').value='';by('warehouseQty').value='1';by('warehouseNotice').textContent='';};
   onAuthStateChanged(auth,user=>{
     reset();const currentEpoch=epoch;
     form.hidden=Boolean(user);session.hidden=!user;panel.hidden=!user;status.textContent='';
@@ -26,7 +26,7 @@ try{
       mounted=mountDeviceRequest(panel,{client,platform:'browser',checkOnMount:true,isCurrent:()=>Boolean(getUser()),onApproved:approval=>{
         if(!getUser())return;panel.hidden=true;result.hidden=false;
         if(approval.role==='customer'){warehouse.hidden=true;customerMount=mountCustomerPlan({root:by('customerPanel'),client,getUser});}
-        else mountWarehouseStaging({doc:document,root:warehouse,projectId:config.projectId,getUser,path:'/browser-warehouse'});
+        else warehouseMount=mountWarehouseStaging({doc:document,root:warehouse,projectId:config.projectId,getUser,path:'/browser-warehouse',readGate:client.readGate});
       }});
     }catch{status.textContent='Die Freigabe benötigt einen Browser mit sicherem lokalem Speicher.';}
   },()=>{reset();status.textContent='Die Anmeldung konnte nicht geprüft werden.';});

@@ -88,3 +88,47 @@ test('production track, approvals and warehouse share a bounded store and enforc
   assert.equal((await worker.fetch(track(),env)).status,403);
   assert.equal(writes,previous);
 });
+test('compact read gate is scoped and signed, version changes only on actual stock updates, revoke mirrors atomically',async()=>{
+ const pair=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),der=pair.publicKey.export({format:'der',type:'spki'}),deviceId=createHash('sha256').update(der).digest('base64url'),publicKey=der.toString('base64url'),uid='gate-admin';
+ const enrollment=deviceEnrollmentKey(uid,deviceId),env={...config,ZS_ANDROID_ACCESS:'enabled',ZS_BROWSER_ACCESS:'enabled'};
+ let state={users:{[uid]:{active:true,role:'admin'}},containerTrack:{pilotDevices:{[enrollment]:{uid,active:true,publicKey}}}},revision=1,rootGets=0,gateGets=0;
+ const repository=createRestTrackRepository(async(path,opts)=>{
+   if(path.startsWith('warehouseV6/containerTrack/pilotDevices/'))return Response.json(state.containerTrack?.pilotDevices?.[path.split('/').at(-1)]??null);
+    if(path.startsWith('warehouseV6/containerTrack/deviceApproval/browserDevices/'))return Response.json(state.containerTrack?.deviceApproval?.browserDevices?.[path.split('/').at(-1)]??null);
+    if(path.startsWith('warehouseV6/readGate/')){gateGets++;return Response.json(state.readGate?.[path.split('/').at(-1)]??null);}
+   assert.equal(path,'warehouseV6');if(opts.method==='GET'){rootGets++;return Response.json(state,{headers:{etag:String(revision)}});}
+   assert.equal(opts.headers['If-Match'],String(revision));state=JSON.parse(opts.body);revision++;return new Response(null,{status:204});
+ },{accessPilot:true,productionState:true});
+ const worker=createProductionWorker({createFirebase:()=>({projectId:productionProjectId,approvalRepository:repository,verifyIdToken:async()=>({uid}),readOwnProfile:async()=>state.users[uid]})});
+ function approval(path,action,input={}){
+   const message=JSON.stringify({action,input,deviceId,nonce:randomUUID(),issuedAt:Date.now()});
+   return worker.fetch(req(path,{message,signature:sign('sha256',Buffer.from(approvalProofPayload(productionProjectId,uid,'valid',message)),pair.privateKey).toString('base64url')}),env);
+ }
+ const gate=()=>approval('/read-gate','read-gate',{publicKey});
+ assert.deepEqual(await (await gate()).json(),{status:'not-projected'});
+ await approval('/device-approvals','status',{publicKey});
+ const before=rootGets,first=await (await gate()).json();
+ assert.equal(first.status,'approved');assert.equal(first.role,'admin');assert.match(first.warehouseVersion,/^[a-f0-9-]{36}$/);
+ assert.equal(rootGets,before);assert.ok(gateGets>=2);
+ await approval('/device-approvals','status',{publicKey});assert.equal((await (await gate()).json()).warehouseVersion,first.warehouseVersion);
+ const warehouse=async command=>{
+   const body=JSON.stringify(command),prepare=await worker.fetch(req('/warehouse',{message:JSON.stringify({action:'prepare',body,browserId:deviceId})}),env);
+   const challenge=await prepare.json();
+   const commit=await worker.fetch(req('/warehouse',{message:JSON.stringify({action:'commit',body,browserId:deviceId,challengeId:challenge.challengeId}),
+     signature:sign('sha256',Buffer.from(androidBookingProofBytes(challenge,'valid')),pair.privateKey).toString('base64url')}),env);
+   assert.equal(commit.status,200);return commit.json();
+ };
+ await warehouse({type:'article',mode:'create',articleId:'400',article:'400',name:'Demo',location:'TEST',kind:'container',externalRef:'',warn:0,min:0});
+ const changed=await (await gate()).json();assert.notEqual(changed.warehouseVersion,first.warehouseVersion);
+ const snapshot=await warehouse({type:'snapshot'});assert.equal(snapshot.warehouseVersion,changed.warehouseVersion);
+ const opening={type:'opening',articleId:'400',operationId:randomUUID(),qty:1,serialNumbers:['0401']};await warehouse(opening);
+ const booked=await (await gate()).json();assert.notEqual(booked.warehouseVersion,changed.warehouseVersion);
+ await warehouse(opening);assert.equal((await (await gate()).json()).warehouseVersion,booked.warehouseVersion);
+ state.containerTrack.pilotDevices[enrollment].active=false;
+ assert.deepEqual(await (await gate()).json(),{status:'revoked'});
+ state.containerTrack.pilotDevices[enrollment].active=true;
+ await repository.transact(s=>{s.devices[enrollment].active=false;return null;});
+ assert.deepEqual(await (await gate()).json(),{status:'revoked'});
+ assert.equal((await worker.fetch(req('/read-gate',{message:'{}',signature:'bad'}),env)).status,400);
+ assert.equal((await worker.fetch(req('/read-gate'),config)).status,503);
+});

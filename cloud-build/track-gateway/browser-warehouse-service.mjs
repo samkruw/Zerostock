@@ -1,5 +1,5 @@
 import {trackCommand,prepareTrackMovement,applyTrackMovement} from './track-warehouse-movement.mjs';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {articleKind,configurationMaterials,applyStockMovement,createMovementMetadata,parseSerialNumbers,sameMovementIdentity,validateArticle,validateMovement} from '../overrides/src/articles.mjs';
 import {createBrowserStockService} from './browser-stock-service.mjs';
 import {fail} from './policy.mjs';
@@ -117,7 +117,7 @@ function androidSnapshot(state){
       'serialNumbers','externalRef','partner','reference','movementSource']),id}));
   const instructions=rows(state.instructions,250).map(([id,row])=>({id,...pick(row,['name','description','version','active','kind','containerId','instructionRevision']),
     materials:Array.isArray(row.materials)?row.materials.slice(0,100).filter(m=>m&&typeof m==='object').map(m=>pick(m,['cartonId','qty'])):[]}));
-  const result={status:'snapshot',cartons,movements,instructions};
+  const result={status:'snapshot',cartons,movements,instructions,...(state.warehouseVersion?{warehouseVersion:state.warehouseVersion}:{})};
   if(Buffer.byteLength(JSON.stringify(result))>524288)fail(503,'Lagerübersicht zu gross für die Vorschau.');
   return result;
 }
@@ -187,7 +187,7 @@ function apply(state,{command,body,actorUid,user,time,scope,platform}){
   if(command.type==='list'){
     const articles=Object.entries(state.cartons||{}).filter(([id,a])=>usable(id,a)).map(([id,a])=>articleView(id,a));
     if(articles.length>250)fail(503,'Staging-Artikelgrenze erreicht.');
-    return {status:'ok',articles};
+    return {status:'ok',articles,...(state.warehouseVersion?{warehouseVersion:state.warehouseVersion}:{})};
   }
   const {articleId,operationId,type,qty,serialNumbers,reason,note,partner,reference}=command;
   const digest=createHash('sha256').update(body).digest('base64url');
@@ -269,5 +269,11 @@ function openingStock(state,{command,body,actorUid,user,time}){
 }
 
 export function createStagedWarehouseService(options){
-  return createBrowserStockService({...options,operation:parse,stateFor:state=>state.warehouse??={},prepare,apply});
+  return createBrowserStockService({...options,operation:parse,stateFor:state=>state.warehouse??={},prepare,apply:(state,args)=>{
+    const archiveActive=args.command.type==='archive'&&own(state.cartons,args.command.articleId)?.active!==false;
+    const value=apply(state,args);
+    if(state.warehouseVersion&&(['booked','article-saved','instruction-saved'].includes(value.status)||archiveActive&&value.status==='article-archived'))
+      state.warehouseVersion=randomUUID();
+    return value;
+  }});
 }

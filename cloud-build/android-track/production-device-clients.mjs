@@ -33,7 +33,22 @@ export function createProductionDeviceClients({getAuth,getEpoch,native,request=f
     }
     return client[action](input);
   }
-  const approval={status:()=>approvalCall('status'),request:()=>approvalCall('request'),list:()=>approvalCall('list'),approve:id=>approvalCall('approve',id),revoke:id=>approvalCall('revoke',id)};
+  async function readGate(){
+    const s=session(),token=await s.user.getIdToken();s.check();
+    const identity=await s.identity(),message=JSON.stringify({action:'read-gate',input:{publicKey:identity.publicKey},
+      deviceId:identity.deviceId,nonce:crypto.randomUUID(),issuedAt:Date.now()});
+    const signature=await s.sign(JSON.stringify(['zerostock.device-approval.v1',project,s.uid,token,message]));
+    const result=await s.send('/read-gate',token,{message,signature});
+    if(!['approved','revoked','not-projected'].includes(result?.status))throw error(503);
+    if(result.status==='approved'&&(!['admin','employee','customer'].includes(result.role)||!(/^[a-f0-9-]{36}$/.test(result.warehouseVersion||''))))throw error(503);
+    return {...result,deviceId:identity.deviceId};
+  }
+  async function status(){
+    const gate=await readGate();
+    if(gate.status==='not-projected')return approvalCall('status');
+    return {status:gate.status,...(gate.status==='approved'?{role:gate.role}:{})};
+  }
+  const approval={status,request:()=>approvalCall('request'),list:()=>approvalCall('list'),approve:id=>approvalCall('approve',id),revoke:id=>approvalCall('revoke',id)};
   async function userAdminCall(action,input={}){
     const s=session(),token=await s.user.getIdToken();s.check();
     if(typeof token!=='string'||!token||token.length>16000||/\s/.test(token))throw error(401);
@@ -43,7 +58,7 @@ export function createProductionDeviceClients({getAuth,getEpoch,native,request=f
   }
   async function customerPlan(){
     const result=await userAdminCall('customer.plan');
-    if(!Array.isArray(result?.instructions)||result.instructions.length>250||Object.keys(result).length!==1)throw error(503);
+    if(!Array.isArray(result?.instructions)||result.instructions.length>250||Object.keys(result).some(k=>!['instructions','warehouseVersion'].includes(k))||!(/^[a-f0-9-]{36}$/.test(result.warehouseVersion||'')))throw error(503);
     const fields=['id','name','description','version','kind','active','capacity'],ids=new Set();
     for(const row of result.instructions){
       if(!row||Object.keys(row).length!==fields.length||Object.keys(row).some(k=>!fields.includes(k))||
@@ -85,5 +100,5 @@ export function createProductionDeviceClients({getAuth,getEpoch,native,request=f
   }
   const track={request:trackRequest,authorize,async approve(name){const grant=await authorize();if(!names.includes(name)||grant.permissions[name]!==true)throw error();return grant;},list,sync:input=>trackRequest('sync',input)};
   const warehouse=createProductionAndroidWarehouseTransport({getAuth,getEpoch,native:{publicIdentity:()=>native.publicIdentity(),sign:async payload=>(await native.sign({payload})).signature},request});
-  return {profile:createProductionSessionClient({getAuth,getEpoch,request}),approval,track,warehouse,users,customerPlan};
+  return {profile:createProductionSessionClient({getAuth,getEpoch,request}),approval,track,warehouse,users,customerPlan,readGate};
 }

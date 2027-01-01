@@ -34,14 +34,25 @@ export function createRestTrackRepository(rtdb,{accessPilot=false,productionStat
   const path=productionState?'warehouseV6':accessPilot?'':'containerTrack';
   const options=accessPilot?{exportFormat:true}:{};
   const limit=accessPilot?2*maxState:maxState;
-  return {async transact(work){
+  return {...(productionState?{async readGate(id){
+    if(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id))fail(400,'Ungültige Gerätekennung.');
+    const result=await rtdb('warehouseV6/readGate/'+id,{method:'GET'});
+    if(!result.ok)fail(503,'Geräteprüfung nicht verfügbar.');
+    return boundedJson(result,4096);
+  },async readGateDevice(id,platform){
+    if(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id)||!['android','browser'].includes(platform))fail(400,'Ungültige Gerätekennung.');
+    const path=platform==='android'?'warehouseV6/containerTrack/pilotDevices/':'warehouseV6/containerTrack/deviceApproval/browserDevices/';
+    const result=await rtdb(path+id,{method:'GET'});
+    if(!result.ok)fail(503,'Geräteprüfung nicht verfügbar.');
+    return boundedJson(result,4096);
+  }}:{}),async transact(work){
     for(let n=0;n<4;n++){
       const current=await rtdb(path,{...options,method:'GET',headers:{'X-Firebase-ETag':'true'}});
       const etag=current.headers.get('etag');
       if(!current.ok||!etag)fail(503,'Database unavailable');
       const state=(await boundedJson(current,limit))??{};
       if(typeof state!=='object'||Array.isArray(state))fail(503,'Malformed pilot state');
-      const value=accessPilot?pilotApprovalState(state,work):work(state), body=JSON.stringify(state);
+      const value=accessPilot?pilotApprovalState(state,work,{production:productionState}):work(state), body=JSON.stringify(state);
       if(Buffer.byteLength(body)>limit)fail(503,'Pilot data limit');
       const write=await rtdb(path,{method:'PUT',...(productionState?{silent:true}:{}),headers:{'If-Match':etag,'Content-Type':'application/json'},body});
       void write.body?.cancel().catch(()=>{});

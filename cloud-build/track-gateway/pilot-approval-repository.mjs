@@ -1,10 +1,11 @@
 import {pilotPublicKey} from './pilot-device.mjs';
 import {deviceEnrollmentKey} from './device-approval-service.mjs';
+import {initialWarehouseVersion,projectReadGates} from './production-read-gate.mjs';
 import {fail} from './policy.mjs';
 
 // This adapter is restricted to the separate, bounded Firebase pilot.
 // A root ETag keeps approval and live role checks in one conditional commit.
-export function pilotApprovalState(root,work){
+export function pilotApprovalState(root,work,{production=false}={}){
   if(!root||typeof root!=='object'||Array.isArray(root)||!root.users||typeof root.users!=='object')fail(503,'Pilotprofile nicht verfügbar.');
   const track=root.containerTrack??={},legacy=track.pilotDevices??={},ledger=track.deviceApproval??={};
   const devices={};
@@ -22,6 +23,7 @@ export function pilotApprovalState(root,work){
     devices[key]={...row,deviceId:id,platform:'android',label:row.label||'Android-Pilotgerät'};
   }
   const state={...ledger,users:root.users,devices,browserStock:root.browserStockPilot,warehouse:root.warehouseBrowserGateway,cartons:root.cartons,movements:root.movements,instructions:root.instructions,track};
+  if(production)state.warehouseVersion=initialWarehouseVersion(root.warehouseVersion);
   const value=work(state);
   for(const [key,row] of Object.entries(state.devices)){
     if(row.platform==='browser'){if(Object.hasOwn(legacy,key))fail(503,'Gerätekennung bereits belegt.');browsers[key]=row;continue;}
@@ -37,5 +39,6 @@ export function pilotApprovalState(root,work){
   if(state.cartons!==undefined)root.cartons=state.cartons;
   if(state.movements!==undefined)root.movements=state.movements;
   if(state.instructions!==undefined)root.instructions=state.instructions;
+  if(production){root.warehouseVersion=initialWarehouseVersion(state.warehouseVersion);root.readGate=projectReadGates(state);}
   return value;
 }

@@ -39,7 +39,7 @@ function createFixedWarehouseTransport({getUser,projectId,getDevice,sign,request
       if(result.status!=='snapshot'||!Array.isArray(result.cartons)||result.cartons.length>250||
          !Array.isArray(result.movements)||result.movements.length>200||
          !Array.isArray(result.instructions)||result.instructions.length>250)throw error('WAREHOUSE_SYNC_RETRY');
-      return {cartons:result.cartons,movements:result.movements,instructions:result.instructions};
+      return {cartons:result.cartons,movements:result.movements,instructions:result.instructions,...(typeof result.warehouseVersion==='string'?{warehouseVersion:result.warehouseVersion}:{})};
     }
     if(operation.type==='instruction'){
       if(result.status!=='instruction-saved'||result.instructionId!==operation.id||

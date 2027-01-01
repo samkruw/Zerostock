@@ -23,7 +23,7 @@ export function mountCustomerPlan({root,client,getUser,pollMs=30000,maxAgeMs=450
     try{
       const response=await client.customerPlan();
       if(!current()||rev!==revision||doc.hidden||!navigator.onLine)return;
-      if(!response||Object.keys(response).length!==1||!Array.isArray(response.instructions)||response.instructions.length>250||
+      if(!response||Object.keys(response).some(k=>!['instructions','warehouseVersion'].includes(k))||!(/^[a-f0-9-]{36}$/.test(response.warehouseVersion||''))||!Array.isArray(response.instructions)||response.instructions.length>250||
          response.instructions.some(r=>!r||Object.keys(r).length!==7||Object.keys(r).some(k=>!['id','name','description','version','kind','active','capacity'].includes(k))||
           typeof r.id!=='string'||typeof r.name!=='string'||typeof r.description!=='string'||typeof r.version!=='string'||
           !['packing','container'].includes(r.kind)||r.active!==true||!Number.isSafeInteger(r.capacity)||r.capacity<0))throw Error();

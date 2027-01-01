@@ -30,7 +30,7 @@ export function createProductionHostSession({getAuth,getEpoch,isOnline,isForegro
         const profile=await client.profile(s.user.uid);if(!current())return;
         if(!profile||profile.uid!==s.user.uid||profile.active!==true){deny('denied');return;}
         const device=await client.approval.status();if(!current())return;
-        if(!['approved','not-requested','pending','revoked'].includes(device?.status)){deny('denied');return;}
+        if(!['approved','not-requested','pending','revoked'].includes(device?.status)||(device.status==='approved'&&device.role&&device.role!==profile.role)){deny('denied');return;}
         if(device.status!=='approved'||profile.role==='customer')offline?.close();
         publish(s.user,profile,device.status==='approved');
       }catch(error){if(current())deny(error?.code==='PROFILE_DENIED'||[401,403].includes(error?.status)?'denied':'unavailable');}

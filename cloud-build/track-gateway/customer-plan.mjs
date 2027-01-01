@@ -26,7 +26,7 @@ export function customerPlan(state){
     if(!Number.isSafeInteger(capacity)||capacity<0)capacity=0;
     instructions.push({id,name:text(row.name,200),description:text(row.description,1000),version:text(row.version,80),kind,active:true,capacity});
   }
-  const result={instructions};
+  const result={instructions,...(state.warehouseVersion?{warehouseVersion:state.warehouseVersion}:{})};
   if(Buffer.byteLength(JSON.stringify(result))>524288)fail(503,'Planergrenze erreicht.');
   return result;
 }
