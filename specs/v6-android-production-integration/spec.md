@@ -49,4 +49,14 @@ PLAN / TASKS / ANALYZE:
 - [x] Produktionsspezifischer signierter Leseaufruf im Geräte-Gateway mit erneuter atomarer Kundenrollen-/Geräteprüfung; nur erlaubte Felder, keine Detaildaten. Nicht in Pilot aktivieren.
 - [x] Separate Android-Leseprojektion und UI-Lebenszyklus, keine Track- oder Warehouse-Aufrufe für Kunden. Veraltete/entzogene/Offline-Ansicht sperren.
 - [x] Tests für Anfrage, Freigabe, Rolle, Widerruf, Kapazitätsupdates, getrennte native Ansicht und keine Datenlecks. Browser-Kundenansicht verwendet dieselbe Freigabe; keine Lagerbuchungssteuerung, Online-/Sichtbarkeitsprüfung und Ablauf.
-- [ ] Chromium-Kundenfluss in GitHub Actions abnehmen (lokal fehlt Chromium-Binärdatei). Echte Firebase-/Android-Geräteabnahme weiterhin offen.
+- [x] Chromium-Kundenfluss und Host-CI erfolgreich (53134285156, 53134285224). Echte Firebase-/Android-Geräteabnahme weiterhin offen.
+
+## Offline-Lagerbuchungen (01.01.2027)
+CONSTITUTION: Alte V5-Daten nicht umdeuten, keine automatisierte Datenmigration oder produktive Buchungen. Fotos/Lokaldaten unberührt.
+SPECIFY / CLARIFY: Nach einer online bestätigten Geräte-/Rollenprüfung und einem autorisierten Snapshot für maximal 30 Minuten im selben laufenden App-Prozess buchen. Native monotone Zeit + Boot-ID statt Gerätewanduhr. App-Neustart, Kontowechsel oder explizite Abmeldung beenden Offline-Lesefreigabe; verschlüsselte, konten-/gerätespezifische Warteschlange bleibt erhalten. Keine Offline-Admin-/Kunden-/Track-Freigabe; offline nur normale Lagerbewegungen (auch Container-Serien). Ein späterer Online-Widerruf kann während Offline-Nutzung nicht erkannt werden; beim Wiederverbinden muss er sofort blockieren. Nach unklarem Ergebnis dieselbe Buchungs-ID wiederholen, nicht neue Bewegungen erzeugen.
+PLAN / TASKS / ANALYZE:
+- [x] Separater Ledger ohne alte V5-SQLite; verschlüsselt persistierte Pending-Buchungen, Snapshot ausschliesslich im Speicher. Einzelfehler/Konflikte sichtbar halten, Folgeoperationen nicht unkontrolliert anwenden.
+- [x] Monotone Lease, exact auth/UID/device/project/epoch, Wiederherstellung nur nach neuem live Profil und Gerätefreigabe.
+- [x] Test verlorener Server-/lokaler ACK, Netzwechsel, Neustart, Kontowechsel, Widerruf, Serienabhängigkeiten, Zeitablauf. Vorhandene UI benutzt Produktions-Ledger; alter V5-Schreibzweig im Buchungsdialog entfernt. Echter Worker mit synthetischer Seriennummer und verlorenem Commit-ACK, keine doppelte Bewegung. Konflikte separat erhalten und erst nach bestätigtem Journal-Abgleich online erneut folgende Buchungen prüfen.
+- [ ] CI, echte native SecureStorage-Dauerhaftigkeit, Geräte-Neustart/Online-Freigabe, Fotoerhalt und APK-Upgrade auf realem Android prüfen. Offline-Lease nur im laufenden Prozess; keine Offline-Adminfunktionen. Max. 100 offene/überprüfte Konflikt- und Warteschlangeneinträge; Export/Archivierung bei Erreichen der Grenze separat lösen.
+- [ ] Kosten-/Downloadbudget der atomaren Gateway-Abfragen vor Produktivstart validieren; keine unbegrenzten Lasttests.

@@ -21,3 +21,17 @@ test('role denial and late profile response fail closed without resurfacing a pr
   assert.equal(f.events.some(row=>row.profile),false);
   f.client.profile=async()=>null;await f.controller.start(f.user);assert.equal(f.events.at(-1).reason,'denied');
 });
+
+test('offline view uses only an existing lease and reconnect clears it before the live role and device checks',async()=>{
+  const user={uid:'staff'},auth={currentUser:user};let online=true,approved=true,closed=0;
+  const events=[],snapshot={profile:{uid:'staff',role:'employee',active:true},expiresInMs:2000};
+  const controller=createProductionHostSession({getAuth:()=>auth,getEpoch:()=>1,isOnline:()=>online,
+    client:{profile:async()=>({uid:'staff',role:'employee',active:true}),approval:{status:async()=>({status:approved?'approved':'revoked'})}},
+    offline:{readOffline:async()=>snapshot,close:()=>{closed++;}},publishOffline:(_,s)=>events.push(s),
+    publish:(_,p,a)=>events.push({approved:a}),clear:reason=>events.push({reason}),schedule:()=>1,cancel:()=>{}});
+  await controller.start(user);assert.equal(events.at(-1).approved,true);
+  online=false;await controller.refresh();assert.equal(events.at(-1),snapshot);
+  online=true;approved=false;await controller.refresh();
+  assert.deepEqual(events.slice(-2),[{reason:'checking'},{approved:false}]);
+  assert.ok(closed>=2);
+});

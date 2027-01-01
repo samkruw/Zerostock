@@ -66,7 +66,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell,production=null)
     const staffRead=androidWarehouseSnapshotClient(options);
     const read=uid=>production&&shell.state().user?.role==='customer'
       ?production.clients.customerPlan().then(plan=>({customer:true,plan}))
-      :staffRead(uid);
+      :production?.offline?production.offline.refresh(uid):staffRead(uid);
     window.zeroStockWarehouseDisplay=createWarehouseDisplay({read,
       getSession:()=>({uid:getUser()?.uid,epoch:shell.epoch(),online:!document.hidden&&navigator.onLine&&shell.state().connected===true&&(!production||shell.state().productionDeviceApproved===true)&&(production?['admin','employee','customer']:['admin','employee']).includes(shell.state().user?.role)}),
       publish:snapshot=>{
@@ -218,7 +218,7 @@ window.startZeroStockTrack = function startZeroStockTrack(shell,production=null)
 
   function refresh() {
     const state = shell.state(), user = state.user;
-    const eligible = !document.getElementById('appShell').classList.contains('locked') &&
+    const eligible = (!production||!state.offlineSession) && !document.getElementById('appShell').classList.contains('locked') &&
       user?.uid && user.uid === getUser()?.uid && ['admin','employee'].includes(user.role);
     tabs.forEach(tab => { tab.hidden = !eligible; });
     const customer=Boolean(production&&user?.role==='customer'&&user.active===true&&user.uid===getUser()?.uid&&!document.getElementById('appShell').classList.contains('locked'));

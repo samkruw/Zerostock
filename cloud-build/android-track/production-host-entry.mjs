@@ -5,6 +5,8 @@ import {Capacitor,registerPlugin} from '@capacitor/core';
 import {isProductionHostCheck} from './production-host-config.mjs';
 import {createProductionDeviceClients} from './production-device-clients.mjs';
 import {createProductionHostSession} from './production-host-session.mjs';
+import {createProductionOfflineLedger} from './production-offline-ledger.mjs';
+import {androidWarehouseSnapshotClient,androidWarehouseMovementClient} from './warehouse-sync.mjs';
 import {createProductionUserSetup} from './production-user-setup.mjs';
 import {SecureStorage} from '@aparajita/capacitor-secure-storage';
 const start=window.startZeroStockTrack;
@@ -29,7 +31,13 @@ window.startZeroStockTrack=shell=>{
         return {uid:result.user.uid};
       }finally{if(secondary)try{await U.signOut(secondary);}catch{}try{await A.deleteApp(app);}catch{}}
     },resetPassword:email=>window.ZeroStockFirebaseNative.auth.sendPasswordResetEmail(getAuth(),email)});
-  const session=createProductionHostSession({getAuth,getEpoch,client:clients,isOnline:()=>!document.hidden&&navigator.onLine===true,
-    publish:shell.productionProfile,clear:shell.productionLock});
-  return start(shell,{clients,session});
+  const offline=createProductionOfflineLedger({getAuth,getEpoch,native,storage:SecureStorage,
+    isOnline:()=>navigator.onLine===true,isForeground:()=>!document.hidden,
+    getLiveProfile:()=>({...shell.state().user,approved:shell.state().productionDeviceApproved===true&&shell.state().connected===true}),
+    readSnapshot:androidWarehouseSnapshotClient({perform:clients.warehouse}),
+    sendMove:androidWarehouseMovementClient({perform:clients.warehouse})});
+  const session=createProductionHostSession({getAuth,getEpoch,client:clients,isOnline:()=>navigator.onLine===true,isForeground:()=>!document.hidden,
+    offline,publishOffline:shell.productionOffline,publish:shell.productionProfile,clear:shell.productionLock});
+  window.zeroStockProductionOfflineQueue=Object.freeze({enqueue:offline.enqueue,review:offline.review});
+  return start(shell,{clients,session,offline});
 };

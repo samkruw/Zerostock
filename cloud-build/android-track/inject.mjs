@@ -184,11 +184,76 @@ async function deleteCarton(id){
     toast(lang==='de'?'Archivierung nicht möglich':'Archive failed',messages[e.code]||e.message||String(e));
   }
 }`);
+    result=insertOnce(result,"function isAdmin(){return S.user?.role==='admin'}","function isAdmin(){return S.user?.role==='admin'&&!S.offlineSession}");
+    result=insertOnce(result,'function canOfflineBook(){return !!S.native&&!!S.offlineReady&&canWrite()}','function canOfflineBook(){return S.offlineSession===true&&S.warehouseVisible===true&&canWrite()}');
+    result=insertOnce(result,'    ArticleModel.createMovementMetadata(bookCarton,options);\n    if(S.native&&S.offlineReady){',`    if(!S.warehouseVisible||(!S.connected&&!canOfflineBook())||!window.zeroStockProductionOfflineQueue)throw Error('Aktuelle Gerätefreigabe oder Offline-Freigabe erforderlich.');
+    const uid=S.user.uid,epoch=sessionEpoch,request={cartonId:bookCarton.id,type,qty:q,reason,note,...options};
+    const key=JSON.stringify(request),retained=S.protectedIntent;
+    if(retained&&(retained.uid!==uid||retained.key!==key))throw Error('Vorherige Buchung mit denselben Angaben prüfen.');
+    const intent=retained||{uid,key,input:{...request,operationId:crypto.randomUUID()}};S.protectedIntent=intent;
+    try{await window.zeroStockProductionOfflineQueue.enqueue(uid,intent.input);}
+    catch(e){
+      if(['OFFLINE_CONFLICT_PENDING','INSUFFICIENT_STOCK_SERVER','INVALID_CONTAINER_SERIAL','CARTON_NOT_FOUND','INVALID_WAREHOUSE_MOVEMENT','OFFLINE_LEASE_REQUIRED','WAREHOUSE_ACCESS_PENDING'].includes(e.code||e.message)&&S.protectedIntent===intent)S.protectedIntent=null;
+      throw e;
+    }
+    if(S.protectedIntent===intent)S.protectedIntent=null;
+    if(S.user?.uid!==uid||sessionEpoch!==epoch)return;
+    closeAll();toast('✓ ZeroStock',lang==='de'?'Buchung lokal gesichert. Synchronisierung bei Verbindung.':'Booking saved locally. Sync when connected.');
+    if(S.connected)await window.zeroStockWarehouseDisplay?.refresh();else await window.zeroStockProductionSession?.refresh();
+    return;
+    ArticleModel.createMovementMetadata(bookCarton,options);
+    if(S.native&&S.offlineReady){`);
+    // The original V5 SQLite and direct Firebase branches are not reachable
+    // in the production booking handler; remove them from this source section.
+    {
+      const start=result.indexOf('    ArticleModel.createMovementMetadata(bookCarton,options);\n    if(S.native&&S.offlineReady){');
+      const end=result.indexOf("\n  }catch(e){toast('ZeroStock',e.message||String(e));}",start);
+      if(start<0||end<0)throw Error('Unexpected legacy booking code');
+      result=result.slice(0,start)+result.slice(end);
+    }
+    result=insertOnce(result,'  S.cartons=snapshot.cartons;S.movements=snapshot.movements;S.instructions=snapshot.instructions;',`  S.cartons=snapshot.cartons;S.movements=snapshot.movements;S.instructions=snapshot.instructions;
+  S.offlineQueueConflicts=snapshot.conflicts||[];
+  S.offlineStats={...S.offlineStats,pending:Number(snapshot.pending)||0,conflicts:S.offlineQueueConflicts.length,failed:0};`);
+    replaceRange('async function runSyncEngine({manual=false}={}){','function readWebBookings(uid){',`async function runSyncEngine({manual=false}={}){
+  if(S.connected&&S.productionDeviceApproved===true&&canWrite()){await window.zeroStockWarehouseDisplay?.refresh();if(manual)toast('ZeroStock Sync','Synchronisierung geprüft.');}
+  else if(manual)toast('ZeroStock Sync','Online-Geräteprüfung erforderlich.');
+  return {processed:0};
+}
+async function renderSyncQueue(){
+  const root=$('syncQueueList');if(!root)return;
+  if(!canWrite()||!S.warehouseVisible){root.textContent='';return;}
+  const pending=Number(S.offlineStats.pending)||0,conflicts=S.offlineQueueConflicts||[];
+  root.replaceChildren();
+  const text=document.createElement('p');text.className='note';text.textContent=pending+' offene Lagerbuchung(en) · '+conflicts.length+' Konflikt(e)';root.append(text);
+  for(const row of conflicts){
+    const p=document.createElement('p');p.textContent=row.cartonId+' · '+row.code+' · '+row.id;root.append(p);
+    if(S.connected&&S.productionDeviceApproved===true){
+      const button=document.createElement('button');button.type='button';button.className='btn';button.textContent='Konflikt geprüft';
+      button.onclick=async()=>{
+        const uid=S.user?.uid,epoch=sessionEpoch;
+        if(!uid||!confirm('Konflikt mit dem Lagerjournal abgeglichen? Die betroffene Buchung bleibt dokumentiert. Weitere offene Buchungen werden einzeln erneut geprüft.'))return;
+        try{button.disabled=true;await window.zeroStockProductionOfflineQueue.review(uid,row.id);
+          if(S.user?.uid===uid&&sessionEpoch===epoch)await window.zeroStockWarehouseDisplay?.refresh();
+        }catch(e){if(S.user?.uid===uid&&sessionEpoch===epoch)toast('ZeroStock Sync',e.message||String(e));}
+        finally{button.disabled=false;}
+      };root.append(button);
+    }
+  }
+}`);
     replaceRange('async function readRoleViaRest(user){','async function startOfflineSession(user){','');
     replaceRange('function watchOwnProfile(user,epoch){','function hideProtectedWarehouse(reason){',`function lockProductionHost(reason){
-  S.productionDeviceApproved=false;S.transportOnline=false;S.connected=false;S.db=null;S.offlineSession=false;S.user=null;
+  S.productionDeviceApproved=false;S.transportOnline=false;S.connected=false;S.db=null;S.offlineSession=false;S.user=null;S.offlineQueueConflicts=[];
   clearSubs();clearAccountWorkspace();
   if(reason!=='locked')authView('authNoRole');
+}
+function applyProductionOffline(user,snapshot){
+  if(S.firebase?.auth?.currentUser!==user||snapshot.profile?.uid!==user.uid||!['admin','employee'].includes(snapshot.profile.role)||navigator.onLine)return;
+  const changed=!S.offlineSession||S.user?.uid!==user.uid;
+  if(changed){clearSubs();clearAccountWorkspace();}
+  S.user={...snapshot.profile};S.productionDeviceApproved=false;S.transportOnline=false;S.connected=false;S.db=null;S.offlineSession=true;
+  if(changed){unlock();show('dashboard');}
+  showProtectedWarehouse(snapshot);
+  const note=$('warehouseAccessStatus');if(note){note.hidden=false;note.textContent='Offline-Lager: vorläufiger Bestand, Buchungen warten auf Synchronisierung.';}
 }
 function applyProductionHostProfile(user,profile,approved){
   if(S.firebase?.auth?.currentUser!==user||profile.uid!==user.uid||profile.active!==true)return;
@@ -258,7 +323,7 @@ if(window.Capacitor?.getPlatform?.()==='android'){
   window.zeroStockTrackRefresh=window.startZeroStockTrack({
     state:()=>S, epoch:()=>sessionEpoch, currentView, show, toast,
     ${warehouseStaging?'showWarehouse:showProtectedWarehouse,hideWarehouse:hideProtectedWarehouse,refreshWarehouse:()=>window.zeroStockWarehouseDisplay?.start(),':''}
-    ${productionHostCheck?'productionProfile:applyProductionHostProfile,productionLock:lockProductionHost,showCustomerPlan:showProtectedCustomerPlan,':''}
+    ${productionHostCheck?'productionProfile:applyProductionHostProfile,productionLock:lockProductionHost,productionOffline:applyProductionOffline,showCustomerPlan:showProtectedCustomerPlan,':''}
     closeScanner:stopNativeScanner, bookReturn:bookTrackReturn, bookDelivery:bookTrackDelivery
   });
   window.zeroStockTrackRefresh();

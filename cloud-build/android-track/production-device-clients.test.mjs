@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,generateKeyPairSync,sign,randomUUID} from 'node:crypto';
+import {createProductionOfflineLedger} from './production-offline-ledger.mjs';
+import {androidWarehouseSnapshotClient,androidWarehouseMovementClient} from './warehouse-sync.mjs';
 import {createProductionDeviceClients} from './production-device-clients.mjs';
 import {createProductionWorker} from '../track-gateway/worker.production.mjs';
 import {createRestTrackRepository} from '../track-gateway/worker-firebase.mjs';
@@ -132,4 +134,32 @@ test('customer device approval gates a current aggregate plan and never permits 
  f.root().cartons.box.stock=2;assert.equal((await c.customerPlan()).instructions[0].capacity,1);
  await a.approval.revoke(deviceEnrollmentKey('staff',f.staff.deviceId));
  await assert.rejects(c.customerPlan(),{status:403});
+});
+
+test('production offline ledger replays original serial chain against actual guarded Worker after lost commit response',async()=>{
+ const f=fixture(),a=f.A;
+ await a.warehouse('admin',{type:'article',mode:'create',articleId:'400',article:'400',name:'Container',location:'TEST',kind:'container',warn:0,min:0,externalRef:''});
+ const opening=randomUUID();await a.warehouse('admin',{type:'opening',articleId:'400',operationId:opening,qty:1,serialNumbers:['0003']},'opening-'+opening);
+ const opts=f.options(f.admin),request=opts.request;let loss=false,online=true;
+ opts.request=async(url,init)=>{
+   const response=await request(url,init);
+   if(loss&&url.endsWith('/warehouse')&&JSON.parse(JSON.parse(init.body).message).action==='commit'){
+     loss=false;throw Error('lost actual commit response');
+   }
+   return response;
+ };
+ const c=createProductionDeviceClients(opts),storage=new Map();
+ const offline=createProductionOfflineLedger({...opts,native:{...opts.native,clock:async()=>({boot:1,elapsed:1000})},isOnline:()=>online,isForeground:()=>true,
+   getLiveProfile:()=>({uid:'admin',role:'admin',active:true,approved:true}),storage:{get:async k=>structuredClone(storage.get(k)??null),set:async(k,v)=>storage.set(k,structuredClone(v))},
+   readSnapshot:androidWarehouseSnapshotClient({perform:c.warehouse}),sendMove:androidWarehouseMovementClient({perform:c.warehouse})});
+ await offline.refresh('admin');online=false;
+ const out=randomUUID(),back=randomUUID();
+ await offline.enqueue('admin',{operationId:out,cartonId:'400',type:'out',qty:1,serialNumbers:['0003']});
+ await offline.enqueue('admin',{operationId:back,cartonId:'400',type:'in',qty:1,serialNumbers:['0003']});
+ assert.equal((await offline.readOffline('admin')).pending,2);
+ online=true;loss=true;await assert.rejects(offline.refresh('admin'),/lost actual commit response/);
+ assert.equal(f.root().cartons['400'].stock,0);
+ const result=await offline.refresh('admin');assert.equal(result.pending,0);assert.equal(f.root().cartons['400'].stock,1);
+ assert.equal(Object.keys(f.root().movements).length,3);
+ assert.deepEqual(f.root().movements[back].serialOrigins,['move:'+out]);
 });

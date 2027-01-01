@@ -38,3 +38,13 @@ test('protected article deletion UI archives only through the signed warehouse c
  const ordinary=part(injectAndroidHtml(html),'async function deleteCarton(id)','function unitState');
  assert.match(ordinary,/articleTransaction/);assert.doesNotMatch(ordinary,/zeroStockWarehouseArchive/);
 });
+test('production booking UI exclusively uses separately secured durable queue; legacy remains unchanged',()=>{
+ const candidate=injectAndroidHtml(html,{productionHostCheck:true}),booking=part(candidate,'async function confirmBook(){','function cartonLive(){');
+ assert.match(booking,/zeroStockProductionOfflineQueue\.enqueue/);
+ assert.match(booking,/operationId:crypto\.randomUUID/);
+ assert.doesNotMatch(booking,/ZeroStockOffline\.recordMovement|firebaseBook\(/);
+ assert.match(candidate,/productionOffline:applyProductionOffline/);
+ assert.match(candidate,/function isAdmin\(\)\{return S\.user\?\.role==='admin'&&!S\.offlineSession\}/);
+ assert.match(part(candidate,'async function renderSyncQueue(){','function readWebBookings(uid){'),/zeroStockProductionOfflineQueue\.review/);
+ assert.match(part(injectAndroidHtml(html),'async function confirmBook(){','function cartonLive(){'),/ZeroStockOffline\.recordMovement/);
+});
