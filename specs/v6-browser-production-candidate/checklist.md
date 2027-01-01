@@ -8,6 +8,7 @@
 - [x] Chromium synthetic login and browser flow in CI (run 53127833659).
 - [ ] Real Firebase login and full V5-PWA feature parity still open.
 - [x] Candidate Android warehouse transport pins the production Worker/project and rejects same-UID session switches in local tests.
-- [ ] Verify native Android signed production-candidate identity and safe configuration; actual APK update gate and data preservation on physical device.
+- [x] Native candidate source with package/signer pin and hardware-key policy; Java unit tests locally.
+- [ ] Native Android compile-only proof; registration, genuine Firebase identity, signed production candidate and physical-device data tests still open.
 - [ ] Verify actual configuration, roles/module permissions, two-device sync, first-admin recovery and limits in separately authorised non-production data.
 - [ ] Owner release approval; production still locked. No test here is evidence of real deployment or day-one stock entry.

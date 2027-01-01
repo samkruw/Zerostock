@@ -1,0 +1,56 @@
+name: V6 production device bridge isolated compilation
+on:
+  push:
+    branches: [test/v6-browser-production-candidate]
+    paths:
+      - .github/workflows/v6-production-native-compile.yml
+      - cloud-build/android-track/pilot-native/Production*.java
+      - cloud-build/android-track/pilot-native/TrackProductionDevicePlugin.java
+      - specs/v6-production-admin-proof/NativeDevicePolicyTest.java
+permissions:
+  contents: read
+jobs:
+  compile-native-no-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test pinned native identity policy
+        run: |
+          set -eu
+          javac -d "$RUNNER_TEMP" cloud-build/android-track/pilot-native/{ProductionAdminProofPolicy,ProductionNativeDevicePolicy}.java specs/v6-production-admin-proof/{NativePolicyTest,NativeDevicePolicyTest}.java
+          java -cp "$RUNNER_TEMP" ch.zerogen.zerostock.NativeDevicePolicyTest
+          node specs/v6-production-admin-proof/native-interop.mjs "$RUNNER_TEMP"
+      - name: Compile candidate inside separate offline rehearsal (not registered)
+        run: |
+          set -eu
+          src="$RUNNER_TEMP/zerostock-native-compile"
+          node cloud-build/restore-source.mjs "$src" 6.0.0-beta.21
+          cd "$src"
+          npm install --no-audit --no-fund
+          npm run web:build
+          node scripts/stage-android.mjs --warehouse-rehearsal
+          node android-track/warehouse-asset-check.mjs rehearsal
+          ! grep -Fq 'zerostock-v6-produktiv.blackwhitereligion.workers.dev' www-android/container-track.js
+          node_modules/.bin/cap add android
+          npm run android:configure
+          node android-track/pilot-native/configure.mjs --warehouse-rehearsal
+          dest=android/app/src/main/java/ch/zerogen/zerostock
+          cp android-track/pilot-native/{ProductionAdminProofPolicy,ProductionNativeDevicePolicy,TrackProductionDevicePlugin}.java "$dest/"
+          ! grep -Fq 'registerPlugin(TrackProductionDevicePlugin.class)' "$dest/MainActivity.java"
+          node android-track/media-native/configure.mjs android
+          python3 "$GITHUB_WORKSPACE/.github/scripts/protected-preview-network-check.py"
+          node_modules/.bin/cap sync android
+          cd android
+          ./gradlew --no-daemon :app:compileReleaseJavaWithJavac
+          find app/build -path '*/TrackProductionDevicePlugin.class' -print -quit | grep -Fq TrackProductionDevicePlugin.class
+          echo 'Java compiled in isolated build; plugin not registered; no APK signed or uploaded.'
