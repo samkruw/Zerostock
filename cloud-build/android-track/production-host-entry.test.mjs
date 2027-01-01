@@ -24,6 +24,8 @@ function setup(){
   const user={uid:'staff',getIdToken:async()=> 'synthetic-token'},state={firebase:{auth:{app:{options:{projectId:project}},currentUser:user}},connected:false,productionDeviceApproved:false,cartons:[],movements:[]};
   const bridge={plugins:[],calls:[],status:'pending',stock:0,published:0,native:{publicIdentity:async()=>({deviceId:'A'.repeat(43),publicKey:'B'.repeat(122),deviceLabel:'Testgerät'}),sign:async()=>({signature:'fixture-signature'})}};
   const window={addEventListener(){}};let refresh,pending;
+  // Crypto digest is asynchronous on real CI runners; the fixture deliberately yields.
+  const subtle={digest:async(...args)=>{await new Promise(resolve=>setTimeout(resolve,15));return webcrypto.subtle.digest(...args);}};
   const fetch=async(url,init)=>{
     assert.equal(new URL(url).origin,origin);assert.equal(init.redirect,'error');bridge.calls.push(new URL(url).pathname);
     if(url.endsWith('/session'))return Response.json({uid:'staff',role:'employee',name:'Demo',active:true});
@@ -36,10 +38,10 @@ function setup(){
     if(pending.type==='opening'){bridge.stock+=pending.qty;return Response.json({status:'booked',movementId:'opening-'+pending.operationId,stock:bridge.stock});}
     return Response.json({status:'snapshot',cartons:[{id:'box',stock:bridge.stock}],movements:[],instructions:[]});
   };
-  const sandbox={bridge,window,document:{hidden:false,getElementById:id=>nodes[id],querySelectorAll:()=>[],createElement:element,addEventListener(){}},structuredClone,Date,URL,AbortController,AbortSignal,navigator:{onLine:true},setTimeout:()=>1,clearTimeout(){},crypto:{subtle:webcrypto.subtle,randomUUID},TextEncoder,btoa,fetch,performance};
+  const sandbox={bridge,window,document:{hidden:false,getElementById:id=>nodes[id],querySelectorAll:()=>[],createElement:element,addEventListener(){}},structuredClone,Date,URL,AbortController,AbortSignal,navigator:{onLine:true},setTimeout:()=>1,clearTimeout(){},crypto:{subtle,randomUUID},TextEncoder,btoa,fetch,performance};
   vm.runInNewContext(bundle.outputFiles[0].text,sandbox);
   const shell={state:()=>state,epoch:()=>1,currentView:()=> 'dashboard',show(){},toast(){},
-    productionProfile(_user,p,approved){state.user=p;state.connected=approved;state.productionDeviceApproved=approved;refresh?.();if(approved)void window.zeroStockWarehouseDisplay.start();else window.zeroStockWarehouseDisplay.stop();},
+    productionProfile(_user,p,approved){state.user=p;state.connected=approved;state.productionDeviceApproved=approved;refresh?.();if(approved)bridge.warehouseReady=window.zeroStockWarehouseDisplay.start();else window.zeroStockWarehouseDisplay.stop();},
     productionLock(){state.user=null;state.connected=false;state.productionDeviceApproved=false;window.zeroStockWarehouseDisplay?.stop();},
     showWarehouse(snapshot){bridge.published++;state.cartons=snapshot.cartons;},hideWarehouse(){state.cartons=[];}};
   refresh=window.startZeroStockTrack(shell);return {bridge,state,window,user,refresh};
@@ -48,7 +50,8 @@ test('actual source-only host entry selects native production plugin and guarded
  const f=setup();await f.window.zeroStockProductionSession.start(f.user);await new Promise(setImmediate);
  assert.ok(f.bridge.plugins.includes('TrackProductionDevice'));assert.equal(f.state.productionDeviceApproved,false);
  assert.equal(f.bridge.calls.includes('/warehouse'),false);assert.equal(f.bridge.localDetails,true);
- f.bridge.status='approved';await f.window.zeroStockProductionSession.refresh();await new Promise(setImmediate);
+ f.bridge.status='approved';await f.window.zeroStockProductionSession.refresh();
+ assert.ok(f.bridge.warehouseReady instanceof Promise || typeof f.bridge.warehouseReady?.then==='function');await f.bridge.warehouseReady;
  assert.equal(f.state.productionDeviceApproved,true);assert.ok(f.bridge.published>0);
  const receipt=await f.window.zeroStockWarehouseOpening({articleId:'box',operationId:randomUUID(),qty:1},'staff');assert.equal(receipt.stockAfter,1);
  f.bridge.status='revoked';await f.window.zeroStockProductionSession.refresh();assert.equal(f.state.productionDeviceApproved,false);assert.equal(f.state.cartons.length,0);
