@@ -65,3 +65,19 @@ test('new profile account lookup uses the existing Firebase viewer scope and exa
  assert.deepEqual(await fb.lookupProductionUser('new-user'),{uid:'new-user',email:'new@example.invalid',disabled:false});
  assert.equal(calls.length,2);await assert.rejects(fb.lookupProductionUser('../bad'),{status:403});assert.equal(calls.length,2);
 });
+test('production atomic write requests silent response while preserving ETag compare-and-swap',async()=>{
+ const rsa=generateKeyPairSync('rsa',{modulusLength:2048});
+ const env={...enabled,TRACK_FIREBASE_SERVICE_ACCOUNT_JSON:JSON.stringify({type:'service_account',project_id:project,client_email:'zerostock-v6-gateway@'+project+'.iam.gserviceaccount.com',private_key:rsa.privateKey.export({format:'pem',type:'pkcs8'})})};
+ let state={users:{staff:{active:true,role:'employee'}}},version=1,gets=0,puts=0;
+ const fb=createWorkerFirebase(env,{production:true,request:async(url,opts)=>{
+   const u=new URL(url);
+   if(u.hostname==='oauth2.googleapis.com')return Response.json({access_token:'fixture',expires_in:3600});
+   assert.equal(u.pathname,'/warehouseV6.json');
+   if(opts.method==='GET'){gets++;assert.equal(u.searchParams.get('format'),'export');assert.equal(u.searchParams.has('print'),false);return Response.json(state,{headers:{etag:'"'+version+'"'}});}
+   puts++;assert.equal(opts.method,'PUT');assert.equal(u.searchParams.get('print'),'silent');
+   assert.equal(opts.headers.get('If-Match'),'"'+version+'"');state=JSON.parse(opts.body);version++;
+   return new Response(null,{status:204});
+ }});
+ const value=await fb.approvalRepository.transact(s=>{s.cartons={test:{stock:1}};return 'saved';});
+ assert.equal(value,'saved');assert.equal(gets,1);assert.equal(puts,1);assert.equal(state.cartons.test.stock,1);
+});

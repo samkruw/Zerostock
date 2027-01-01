@@ -43,13 +43,14 @@ export function createRestTrackRepository(rtdb,{accessPilot=false,productionStat
       if(typeof state!=='object'||Array.isArray(state))fail(503,'Malformed pilot state');
       const value=accessPilot?pilotApprovalState(state,work):work(state), body=JSON.stringify(state);
       if(Buffer.byteLength(body)>limit)fail(503,'Pilot data limit');
-      const write=await rtdb(path,{method:'PUT',headers:{'If-Match':etag,'Content-Type':'application/json'},body});
+      const write=await rtdb(path,{method:'PUT',...(productionState?{silent:true}:{}),headers:{'If-Match':etag,'Content-Type':'application/json'},body});
       void write.body?.cancel().catch(()=>{});
       if(write.ok)return value;
       if(write.status!==412)fail(503,'Database unavailable');
     }
     fail(409,'Concurrent change');
   }};
+
 }
 
 export function createWorkerFirebase(env,{request=fetch,now=Date.now,production=false}={}){
@@ -150,10 +151,11 @@ export function createWorkerFirebase(env,{request=fetch,now=Date.now,production=
     return verifyFirebaseSession(value,expectedUid);
   };
 
-  async function rtdb(path,{method='GET',headers={},body,exportFormat=false}={}){
+  async function rtdb(path,{method='GET',headers={},body,exportFormat=false,silent=false}={}){
     const requestHeaders=new Headers(headers);
     requestHeaders.set('Authorization','Bearer '+await accessToken());
-    return http(databaseURL+path+'.json'+(exportFormat?'?format=export':''),{method,headers:requestHeaders,body});
+    const params=new URLSearchParams();if(exportFormat)params.set('format','export');if(silent&&production&&method==='PUT'&&path==='warehouseV6')params.set('print','silent');
+    return http(databaseURL+path+'.json'+(params.size?'?'+params.toString():''),{method,headers:requestHeaders,body});
   }
 
   const lookupProductionUser=async uid=>{
