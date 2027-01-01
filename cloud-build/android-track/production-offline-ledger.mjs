@@ -1,6 +1,7 @@
 // Production candidate only. Native SecureStorage persists unconfirmed movement
 // envelopes, not stock snapshots or passwords. A fresh online, signed stock
 // response enables a limited in-memory lease; a restart never grants offline read.
+import {createProductionTasks} from './production-tasks.mjs';
 import {createMovementMetadata,validateMovement,applyStockMovement,articleKind} from '../overrides/src/articles.mjs';
 const project='zerostock-v6-produktiv',leaseMs=30*60*1000,maxQueue=100;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -144,5 +145,9 @@ export function createProductionOfflineLedger({getAuth,getEpoch,isOnline,isForeg
     data.reviewed.push({...data.conflicts.splice(index,1)[0],reviewedAt:now()});
     await save(s,data);return {status:'reviewed'};
   });}
-  return {refresh,enqueue,readOffline,review,close};
+  const tasks=createProductionTasks({storage,now,withAccess:(uid,work)=>serial(async()=>{
+    const s=await scope(uid);await usable(s);
+    return work({uid:s.uid,deviceId:s.deviceId,key:s.key+'.tasks',check:()=>usable(s)});
+  })});
+  return {refresh,enqueue,readOffline,review,close,...tasks};
 }

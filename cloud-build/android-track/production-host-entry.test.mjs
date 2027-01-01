@@ -93,3 +93,13 @@ test('wired native host stores offline booking and reconnects through approved w
  f.bridge.status='revoked';await f.window.zeroStockProductionSession.refresh();f.online(false);await f.window.zeroStockProductionSession.refresh();
  assert.equal(f.state.offlineSession,false);assert.equal(f.state.cartons.length,0);
 });
+test('wired native task functions are available after approved stock read, remain local offline and lock when revoked',async()=>{
+ const f=setup();f.bridge.status='approved';await f.window.zeroStockProductionSession.start(f.user);await f.bridge.warehouseReady;
+ const task={id:randomUUID(),category:'DELIVERY',title:'Auftrag 0007',detail:'Lokal',priority:'MEDIUM'};
+ const before=f.bridge.calls.length;await f.window.zeroStockProductionTasks.add('staff',task);
+ assert.equal((await f.window.zeroStockProductionTasks.list('staff'))[0].title,task.title);assert.equal(f.bridge.calls.length,before);
+ f.online(false);await f.window.zeroStockProductionSession.refresh();await f.window.zeroStockProductionTasks.setStatus('staff',task.id,'RESOLVED');
+ assert.equal((await f.window.zeroStockProductionTasks.list('staff')).length,0);
+ f.online(true);f.bridge.status='revoked';await f.window.zeroStockProductionSession.refresh();
+ await assert.rejects(f.window.zeroStockProductionTasks.list('staff'));
+});

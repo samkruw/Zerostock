@@ -93,3 +93,26 @@ test('explicit online review retains conflict record before remaining queued int
  result=await l.refresh(f.uid);assert.equal(result.pending,0);assert.equal(result.conflicts.length,0);
  assert.equal(f.rows()[0].stock,5);assert.deepEqual(f.seen,[first.operationId,next.operationId]);
 });
+test('local delivery and return tasks are encrypted per account, kept across restart and never sent to warehouse',async()=>{
+ const f=fixture(),l=f.ledger;await l.refresh(f.uid);
+ const id=randomUUID(),ret=randomUUID();await l.addTask(f.uid,{id,category:'DELIVERY',title:'KT0007 packen',detail:'Lokal',priority:'HIGH'});
+ f.online(false);await l.addTask(f.uid,{id:ret,category:'RETURN',title:'Retoure kontrollieren',detail:'',priority:'MEDIUM'});
+ assert.equal((await l.listTasks(f.uid)).length,2);
+ await l.setTaskStatus(f.uid,id,'RESOLVED');assert.deepEqual((await l.listTasks(f.uid)).map(x=>x.id),[ret]);
+ assert.equal((await l.listTasks(f.uid,true)).find(x=>x.id===id).status,'RESOLVED');
+ const restarted=f.make();await assert.rejects(restarted.listTasks(f.uid));
+ f.online(true);await restarted.refresh(f.uid);await restarted.setTaskStatus(f.uid,id,'OPEN');
+ assert.equal((await restarted.listTasks(f.uid)).length,2);
+ assert.equal(f.seen.length,0);
+ f.switchUser();await restarted.refresh('other');assert.deepEqual(await restarted.listTasks('other'),[]);
+ await assert.rejects(restarted.listTasks(f.uid));
+});
+test('manual task creation is idempotent and never overwrites a different existing task',async()=>{
+ const f=fixture(),l=f.ledger;await l.refresh(f.uid);
+ const task={id:randomUUID(),category:'DELIVERY',title:'Order 0400 vorbereiten',detail:'',priority:'MEDIUM'};
+ await l.addTask(f.uid,task);await l.addTask(f.uid,task);
+ assert.equal((await l.listTasks(f.uid)).length,1);
+ await assert.rejects(l.addTask(f.uid,{...task,title:'Andere Aufgabe'}),{code:'TASK_CONFLICT'});
+ await assert.rejects(l.addTask(f.uid,{...task,id:randomUUID(),category:'STOCK'}),{code:'TASK_INVALID'});
+ f.approved(false);await assert.rejects(l.listTasks(f.uid));
+});

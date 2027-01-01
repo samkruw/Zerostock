@@ -60,3 +60,8 @@ PLAN / TASKS / ANALYZE:
 - [x] Test verlorener Server-/lokaler ACK, Netzwechsel, Neustart, Kontowechsel, Widerruf, Serienabhängigkeiten, Zeitablauf. Vorhandene UI benutzt Produktions-Ledger; alter V5-Schreibzweig im Buchungsdialog entfernt. Echter Worker mit synthetischer Seriennummer und verlorenem Commit-ACK, keine doppelte Bewegung. Konflikte separat erhalten und erst nach bestätigtem Journal-Abgleich online erneut folgende Buchungen prüfen.
 - [ ] CI, echte native SecureStorage-Dauerhaftigkeit, Geräte-Neustart/Online-Freigabe, Fotoerhalt und APK-Upgrade auf realem Android prüfen. Offline-Lease nur im laufenden Prozess; keine Offline-Adminfunktionen. Max. 100 offene/überprüfte Konflikt- und Warteschlangeneinträge; Export/Archivierung bei Erreichen der Grenze separat lösen.
 - [ ] Kosten-/Downloadbudget der atomaren Gateway-Abfragen vor Produktivstart validieren; keine unbegrenzten Lasttests.
+
+## Lokale Aufgaben (01.01.2027)
+- [x] Alte Bestandswarnungen und Sync-Aufgaben dynamisch aus dem autorisierten Lager-Snapshot und der neuen Warteschlange ableiten. Keine alten globalen SQLite-Tabellen lesen oder schreiben.
+- [x] Manuelle Lieferung/Retoure im bestehenden Aufgabenbereich hinzufügen, erledigen und wieder öffnen. Verschlüsselte lokale Ablage mit Projekt/UID/Gerät, kein Server-/E-Mail-Aufruf; gleiche Aufgabe-ID idempotent. Wiederanzeige erst nach gleicher gültiger Live-/Offline-Freigabe.
+- [x] Kontowechsel, Widerruf, Neustart, lokales Erledigen und UI-Quellpfad durch isolierte Tests geprüft; 214 lokale Tests und Source-Check grün. Produktive APK und echte Geräteprüfung ausstehend.

@@ -39,5 +39,6 @@ window.startZeroStockTrack=shell=>{
   const session=createProductionHostSession({getAuth,getEpoch,client:clients,isOnline:()=>navigator.onLine===true,isForeground:()=>!document.hidden,
     offline,publishOffline:shell.productionOffline,publish:shell.productionProfile,clear:shell.productionLock});
   window.zeroStockProductionOfflineQueue=Object.freeze({enqueue:offline.enqueue,review:offline.review});
+  window.zeroStockProductionTasks=Object.freeze({list:offline.listTasks,add:offline.addTask,setStatus:offline.setTaskStatus});
   return start(shell,{clients,session,offline});
 };

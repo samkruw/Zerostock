@@ -154,6 +154,79 @@ let subscriptionRevision=0;`);
       if(b<0)throw Error('Production host anchors out of order');
       result=result.slice(0,a)+replacement+'\n'+result.slice(b);
     };
+    result=insertOnce(result,'<div id="taskList"></div>',`<div class="body" id="productionTaskControls" hidden><form id="productionTaskForm" class="formgrid">
+      <label>Aufgabe<select id="productionTaskCategory"><option value="DELIVERY">Lieferung</option><option value="RETURN">Retoure</option></select></label>
+      <label>Priorität<select id="productionTaskPriority"><option value="MEDIUM">Normal</option><option value="HIGH">Hoch</option><option value="CRITICAL">Kritisch</option><option value="LOW">Niedrig</option></select></label>
+      <label class="full">Titel<input id="productionTaskTitle" maxlength="120" required></label>
+      <label class="full">Notiz (optional)<input id="productionTaskDetail" maxlength="500"></label>
+      <button class="btn primary" id="productionTaskAdd" type="submit">Aufgabe hinzufügen</button><small class="note">Nur auf diesem Gerät und für dieses Konto gespeichert.</small>
+      </form></div><div id="taskList"></div>`);
+    result=insertOnce(result,'<button data-task-filter="RETURN">Return</button>','<button data-task-filter="RETURN">Retoure</button><button data-task-filter="RESOLVED">Erledigt</button>');
+    replaceRange('async function renderTasks(){','let quickBookType=',`let manualTaskIntent=null,manualTaskBusy=false;
+async function renderTasks(){
+  const root=$('taskList'),controls=$('productionTaskControls'),form=$('productionTaskForm');
+  if(!root||!controls||!form)return;
+  const token=++S.taskRenderToken,uid=S.user?.uid,epoch=sessionEpoch;
+  const authorized=()=>canWrite()&&S.warehouseVisible===true&&(S.productionDeviceApproved===true||S.offlineSession===true)&&S.user?.uid===uid&&sessionEpoch===epoch;
+  const current=()=>authorized()&&token===S.taskRenderToken;
+  if(!authorized()||!window.zeroStockProductionTasks){
+    S.tasks=[];root.replaceChildren();controls.hidden=true;form.reset();manualTaskIntent=null;return;
+  }
+  controls.hidden=false;
+  form.onsubmit=async event=>{
+    event.preventDefault();if(!authorized()||manualTaskBusy)return;
+    const input={category:$('productionTaskCategory').value,priority:$('productionTaskPriority').value,title:$('productionTaskTitle').value.trim(),detail:$('productionTaskDetail').value.trim()};
+    const key=JSON.stringify(input);if(!input.title)return;
+    if(manualTaskIntent&&(manualTaskIntent.uid!==uid||manualTaskIntent.epoch!==epoch||manualTaskIntent.key!==key))return toast('Aufgaben','Vorherigen Eintrag mit denselben Angaben bestätigen.');
+    const task=manualTaskIntent||{uid,epoch,key,input:{...input,id:crypto.randomUUID()}};manualTaskIntent=task;manualTaskBusy=true;$('productionTaskAdd').disabled=true;
+    try{
+      await window.zeroStockProductionTasks.add(uid,task.input);
+      if(manualTaskIntent===task)manualTaskIntent=null;
+      if(authorized()){form.reset();toast('✓ ZeroStock','Lokale Aufgabe gespeichert.');await renderTasks();}
+    }catch(e){if(['TASK_INVALID','TASK_CONFLICT','TASK_LIMIT'].includes(e.code)&&manualTaskIntent===task)manualTaskIntent=null;if(authorized())toast('Aufgaben',e.message||String(e));}
+    finally{manualTaskBusy=false;$('productionTaskAdd').disabled=false;}
+  };
+  const derived=[];
+  for(const c of S.cartons){
+    const st=status(c);if(st.key==='ok')continue;
+    derived.push({id:'stock:'+c.id,type:st.key==='crit'?'CRITICAL_STOCK':'LOW_STOCK',category:'STOCK',priority:st.key==='crit'?'CRITICAL':'HIGH',status:'OPEN',referenceId:String(c.id),
+      title:c.article+' · '+(c.name||''),detail:st.txt+' · Bestand '+c.stock+' · Minimum '+(c.min??'—')+' · '+(c.location||'—'),action:'BOOK',icon:st.key==='crit'?'!':'△'});
+  }
+  const pending=Number(S.offlineStats.pending)||0;
+  if(pending)derived.push({id:'sync:pending',type:'SYNC_PENDING',category:'SYNC',priority:'MEDIUM',status:'OPEN',title:'Offene Buchungen',detail:pending+' lokal vorgemerkt',action:'SYNC',icon:'↻'});
+  for(const row of S.offlineQueueConflicts||[])derived.push({id:'sync:'+row.id,type:'SYNC_CONFLICT',category:'SYNC',priority:'CRITICAL',status:'OPEN',title:'Sync-Konflikt',detail:row.cartonId+' · '+row.code,action:'SYNC',icon:'↯'});
+  let manual=[],manualUnavailable=false;
+  try{manual=await window.zeroStockProductionTasks.list(uid,true);}catch{manualUnavailable=true;}
+  if(!current())return;
+  S.tasks=[...derived,...manual];
+  const priority={CRITICAL:0,HIGH:1,MEDIUM:2,LOW:3};
+  const all=S.tasks.filter(x=>x.status==='OPEN').sort((a,b)=>(priority[a.priority]??9)-(priority[b.priority]??9)||String(a.title).localeCompare(String(b.title)));
+  const f=S.taskFilter||'ALL',items=f==='RESOLVED'?manual.filter(x=>x.status==='RESOLVED'):f==='ALL'?all:all.filter(x=>x.category===f);
+  const critical=all.filter(x=>x.priority==='CRITICAL').length;
+  $('taskStatOpen').textContent=all.length;$('taskStatCritical').textContent=critical;$('taskStatStock').textContent=all.filter(x=>x.category==='STOCK').length;$('taskStatSync').textContent=all.filter(x=>x.category==='SYNC').length;
+  $('taskOpenBadge').className='status '+(critical?'crit':all.length?'warn':'ok');$('taskOpenBadge').textContent=all.length+' OFFEN';
+  document.querySelectorAll('[data-task-filter]').forEach(b=>{b.classList.toggle('active',b.dataset.taskFilter===f);b.onclick=()=>{S.taskFilter=b.dataset.taskFilter;renderTasks();}});
+  root.replaceChildren();
+  if(manualUnavailable){const warning=document.createElement('p');warning.className='note';warning.textContent='Lokale Aufgaben derzeit nicht verfügbar.';root.append(warning);}
+  for(const item of items){
+    const card=document.createElement('div');card.className='taskCard '+String(item.priority).toLowerCase();
+    const icon=document.createElement('div');icon.className='taskIcon';icon.textContent=item.icon||'•';
+    const body=document.createElement('div'),title=document.createElement('b'),detail=document.createElement('small'),meta=document.createElement('div');
+    title.textContent=item.title;detail.textContent=item.detail;meta.className='taskMeta';meta.textContent=item.priority+' · '+(item.category==='RETURN'?'Retoure':item.category==='DELIVERY'?'Lieferung':item.category)+' · '+(item.status==='RESOLVED'?'ERLEDIGT':'OFFEN');body.append(title,detail,meta);card.append(icon,body);
+    const button=document.createElement('button');button.type='button';
+    if(item.action==='BOOK'){button.textContent='Buchen';button.onclick=()=>{if(authorized())openBook(item.referenceId);};card.append(button);}
+    else if(item.action==='SYNC'){button.textContent='Sync prüfen';button.onclick=()=>{if(authorized())show('settings');};card.append(button);}
+    else if(item.action==='MANUAL'){
+      button.textContent=item.status==='OPEN'?'Erledigt':'Wieder öffnen';
+      button.onclick=async()=>{if(!authorized())return;button.disabled=true;try{await window.zeroStockProductionTasks.setStatus(uid,item.id,item.status==='OPEN'?'RESOLVED':'OPEN');if(authorized())await renderTasks();}catch(e){if(authorized())toast('Aufgaben',e.message||String(e));}finally{button.disabled=false;}};
+      card.append(button);
+    }
+    root.append(card);
+  }
+  if(!items.length){const empty=document.createElement('div');empty.className='empty';empty.textContent=f==='RESOLVED'?'Keine erledigten Aufgaben.':'Keine offenen Aufgaben in diesem Filter.';root.append(empty);}
+}
+`);
+    result=insertOnce(result,"  S.taskRenderToken++;S.taskFilter='ALL';","  S.taskRenderToken++;S.taskFilter='ALL';manualTaskIntent=null;$('productionTaskForm')?.reset();");
     result=insertOnce(result,'id="deleteCartonModal" style="display:none;margin-right:auto">Löschen</button>','id="deleteCartonModal" style="display:none;margin-right:auto">Archivieren</button>');
     replaceRange('async function deleteCarton(id){','function unitState(unit){',`let archivePending=null;
 async function deleteCarton(id){

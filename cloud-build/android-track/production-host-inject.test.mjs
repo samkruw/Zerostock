@@ -48,3 +48,10 @@ test('production booking UI exclusively uses separately secured durable queue; l
  assert.match(part(candidate,'async function renderSyncQueue(){','function readWebBookings(uid){'),/zeroStockProductionOfflineQueue\.review/);
  assert.match(part(injectAndroidHtml(html),'async function confirmBook(){','function cartonLive(){'),/ZeroStockOffline\.recordMovement/);
 });
+test('production task view derives stock and sync tasks while manual tasks use only the scoped native store',()=>{
+ const candidate=injectAndroidHtml(html,{productionHostCheck:true}),section=part(candidate,'async function renderTasks(){','let quickBookType=');
+ assert.match(section,/zeroStockProductionTasks\.list/);assert.match(section,/zeroStockProductionTasks\.add/);
+ assert.match(section,/zeroStockProductionTasks\.setStatus/);assert.match(section,/SYNC_CONFLICT/);
+ assert.match(section,/S\.warehouseVisible/);assert.doesNotMatch(section,/ZeroStockOffline|S\.firebase\.ref/);
+ assert.match(candidate,/productionTaskForm/);assert.doesNotMatch(injectAndroidHtml(html),/productionTaskForm/);
+});
