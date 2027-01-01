@@ -15,3 +15,9 @@ Die isolierte Source-Only-Prüfung allein beweist nicht, dass der komplette nati
 
 ## VALIDATE
 Neuer Workflow v6-production-unsigned-check; der lokale Rechner hat kein Android SDK. GitHub CI 53139339680 erfolgreich: vollständige unsignierte APK kompiliert, Paket/Code/Bridge/kein INTERNET/keine Signatur bestätigt, kein APK-Upload.
+
+## Signierter Testkandidat (separat freigegeben am 01.01.2027)
+- [x] Eigentümer hat Nutzung des bestehenden Signierschlüssels ausschliesslich für eine V6-Test-APK freigegeben.
+- [x] Lokale Staging-Probe mit synthetischer öffentlicher Firebase-Clientkonfiguration: Native Bridge und Media-Plugin registriert; Capacitor Sync erfolgreich. Keine echte Firebase-Anmeldung.
+- [ ] GitHub Buildtest auf explizitem Marker-Commit, öffentliche Firebase-SDK-Konfiguration aus GitHub Secret, keinerlei Dienstkontoschlüssel. Vergleich Pinned Certificate, Version 81, INTERNET und nicht debuggable; kein Release/Deployment.
+- [ ] Physischer Test auf separatem Gerät oder mit verifizierter Datensicherung. Erstadmin, echte Freigabe, Produktivstart separat.

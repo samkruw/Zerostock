@@ -1,0 +1,111 @@
+name: ZeroStock V6 signed test APK
+on:
+  push:
+    branches: [test/v6-signed-candidate-approved]
+    paths: [specs/v6-production-native-build/SIGNING-APPROVAL.json]
+permissions:
+  contents: read
+concurrency:
+  group: zerostock-v6-signed-test
+  cancel-in-progress: false
+jobs:
+  signed-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify explicit test-only approval and prerequisites
+        env:
+          ZEROSTOCK_PRODUCTION_FIREBASE_CONFIG_JSON: ${{ secrets.ZEROSTOCK_PRODUCTION_FIREBASE_CONFIG_JSON }}
+        run: |
+          set -eu
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import {execFileSync} from 'node:child_process';
+          import {publicFirebaseConfig} from './cloud-build/android-track/stage-production-signed-candidate.mjs';
+          const marker=JSON.parse(fs.readFileSync('specs/v6-production-native-build/SIGNING-APPROVAL.json','utf8'));
+          const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
+          if(marker.purpose!=='signed-test-only'||marker.baseCommit!==git('rev-parse','HEAD^')||git('diff','--name-only','HEAD^','HEAD')!=='specs/v6-production-native-build/SIGNING-APPROVAL.json')throw Error('Approval must be a marker-only change on the tested candidate.');
+          publicFirebaseConfig(process.env.ZEROSTOCK_PRODUCTION_FIREBASE_CONFIG_JSON);
+          NODE
+          node --test cloud-build/android-track/production-signed-candidate.test.mjs
+      - name: Restore and compile test candidate
+        env:
+          ZEROSTOCK_SIGNED_TEST_APPROVAL: approved-test-only
+          ZEROSTOCK_VERSION_NAME: 6.0.0-candidate.81
+          ZEROSTOCK_VERSION_CODE: '81'
+          ZEROSTOCK_PRODUCTION_FIREBASE_CONFIG_JSON: ${{ secrets.ZEROSTOCK_PRODUCTION_FIREBASE_CONFIG_JSON }}
+        run: |
+          set -eu
+          src="$RUNNER_TEMP/zerostock-signed-test"
+          out="$RUNNER_TEMP/zerostock-candidate-assets"
+          node cloud-build/restore-source.mjs "$src" 6.0.0-beta.21
+          cd "$src"
+          npm install --no-audit --no-fund
+          npm run web:build
+          node android-track/stage-production-signed-candidate.mjs "$out"
+          unset ZEROSTOCK_PRODUCTION_FIREBASE_CONFIG_JSON
+          node_modules/.bin/cap add android
+          npm run android:configure
+          node android-track/pilot-native/configure-production-signed-candidate.mjs
+          node android-track/media-native/configure.mjs android
+          npm run assets:android
+          node_modules/.bin/cap sync android
+          node scripts/configure-release.mjs
+          cmp "$out/container-track.js" android/app/src/main/assets/public/container-track.js
+          grep -Fq 'registerPlugin(TrackProductionDevicePlugin.class)' android/app/src/main/java/ch/zerogen/zerostock/MainActivity.java
+          ! grep -Fq 'registerPlugin(TrackPilotDevicePlugin.class)' android/app/src/main/java/ch/zerogen/zerostock/MainActivity.java
+          cd android
+          bash "$GITHUB_WORKSPACE/cloud-build/build-android.sh"
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: Sign using existing ZeroStock certificate and verify
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -eu
+          test -n "$KEYSTORE_B64" && test -n "$KEY_ALIAS" && test -n "$KEYSTORE_PASSWORD" && test -n "$KEY_PASSWORD"
+          umask 077
+          key="$RUNNER_TEMP/zerostock-test.jks"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$key"
+          unset KEYSTORE_B64
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          src="$RUNNER_TEMP/zerostock-signed-test/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          mkdir -p "$RUNNER_TEMP/test-output"
+          out="$RUNNER_TEMP/test-output/ZeroStock-V6-TEST-81.apk"
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$out" "$src"
+          "$tools/apksigner" verify --verbose --print-certs "$out" > "$RUNNER_TEMP/signed.signature"
+          digest="$(sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: ([[:xdigit:]]{64})$/\2/p' "$RUNNER_TEMP/signed.signature" | sort -u)"
+          test "$digest" = ea278794174af099e57faae01bc8c209a0fbc4fd95dfb3b702d8fa75a9436f8a
+          grep -Fxq 'Number of signers: 1' "$RUNNER_TEMP/signed.signature"
+          grep -Fxq 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/signed.signature"
+          grep -Fxq 'Verified using v3 scheme (APK Signature Scheme v3): true' "$RUNNER_TEMP/signed.signature"
+          "$tools/aapt" dump badging "$out" > "$RUNNER_TEMP/signed.badging"
+          grep -Fq "package: name='ch.zerogen.zerostock' versionCode='81' versionName='6.0.0-candidate.81'" "$RUNNER_TEMP/signed.badging"
+          grep -Fq 'android.permission.INTERNET' "$RUNNER_TEMP/signed.badging"
+          ! grep -Fq 'application-debuggable' "$RUNNER_TEMP/signed.badging"
+          unzip -t "$out" >/dev/null
+          unzip -p "$out" assets/public/CANDIDATE-ONLY.txt | grep -Fq 'Signed test APK candidate'
+          ! unzip -l "$out" | grep -Eq 'SOURCE-ONLY.txt|native-updates.js|update-config.json'
+          cd "$RUNNER_TEMP/test-output"
+          sha256sum ZeroStock-V6-TEST-81.apk > SHA256SUMS.txt
+          echo 'Signature, package and test version passed. No releases or deployments.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZeroStock-V6-TEST-81
+          path: ${{ runner.temp }}/test-output/
+          retention-days: 2
+          if-no-files-found: error
