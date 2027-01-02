@@ -55,3 +55,9 @@ test('production task view derives stock and sync tasks while manual tasks use o
  assert.match(section,/S\.warehouseVisible/);assert.doesNotMatch(section,/ZeroStockOffline|S\.firebase\.ref/);
  assert.match(candidate,/productionTaskForm/);assert.doesNotMatch(injectAndroidHtml(html),/productionTaskForm/);
 });
+test('first-admin UI exists only in production candidate and never grants access itself',()=>{
+ const c=injectAndroidHtml(html,{productionHostCheck:true});
+ for(const id of ['ownerVerifyEmail','ownerReloadEmail','ownerIdentity','ownerChallenge','ownerProof','ownerOutput'])assert.match(c,new RegExp('id="'+id+'"'));
+ assert.match(c,/zeroStockProductionOwnerUI\?\.reset/);
+ assert.doesNotMatch(injectAndroidHtml(html),/ownerVerifyEmail|ownerChallenge|zeroStockProductionOwnerUI/);
+});

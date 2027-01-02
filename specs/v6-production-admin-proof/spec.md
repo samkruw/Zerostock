@@ -15,3 +15,10 @@ Die Produktiv-Erstfreigabe benötigt die signierte Herausforderung des Android-G
 
 ## Validate
 `node --test specs/v6-production-admin-proof/proof.test.mjs`. Der Test nutzt ephemere P-256-Software-Schlüssel, keine echte Android-Keystore- oder Firebase-Identität. Die Ausgabe ist keine APK und keine produktive Freigabe.
+
+## Anschlussprüfung 02.01.2027
+- V6 Test-APK Code 81 startet auf dem Android-Gerät laut Eigentümer. Anmeldung und Datenübernahme noch nicht belegt.
+- [x] Kandidat-only Anmeldedialog für E-Mail-Bestätigung, Geräte-ID und einmaligen nativen P-256-Nachweis; kein Token im exportierten Nachweis. Sessionwechsel löscht Eingaben. Normale Apps und Piloten unverändert.
+- [x] Operator-only Erstadmin-CAS nur auf nachweislich leerem `warehouseV6`; Firebase-Identitätslookup erfordert verifizierte E-Mail; explizite Freigabe bindet UID, Geräte-ID und Nonce. Erstadmin, Android-Gerät, Audit und Read-Gate entstehen atomar. Kein Retry bei Konflikt. Keine öffentliche Bootstrap-Route.
+- [ ] CI: tatsächliche Java-Compilation und Host-Suite. Danach separate Freigabe für aktualisierte signierte Test-APK, danach tatsächliche Firebase-Anmeldung, Gerätenachweis, Identitätsprüfung und besonders genehmigte Einrichtung.
+- [ ] Produktivdeployment erst nach Gerätetest und bestätigter separater Freigabe.

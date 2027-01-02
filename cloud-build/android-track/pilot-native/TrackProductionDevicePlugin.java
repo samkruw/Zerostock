@@ -1,5 +1,6 @@
 package ch.zerogen.zerostock;
 
+import android.app.AlertDialog;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -23,10 +24,10 @@ import java.security.MessageDigest;
 import java.security.Signature;
 import java.security.spec.ECGenParameterSpec;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-// Candidate only. The real app does not yet register this plugin. Ordinary
-// warehouse/Track proofs bind the verified server token and request. It does
-// NOT implement first-admin confirmation or remote hardware attestation.
+// Ordinary warehouse/Track proofs bind the verified server token and request.
+// The dedicated first-admin confirmation is local protection, not remote attestation.
 @CapacitorPlugin(name = "TrackProductionDevice")
 public final class TrackProductionDevicePlugin extends Plugin {
     private static String b64(byte[] bytes){
@@ -37,7 +38,7 @@ public final class TrackProductionDevicePlugin extends Plugin {
         for(byte value:bytes)out.append(String.format(Locale.ROOT,"%02x",value&0xff));
         return out.toString();
     }
-    private void requireInstalled() throws Exception {
+    private String requireInstalled() throws Exception {
         if(Build.VERSION.SDK_INT<28)throw new SecurityException();
         String pkg=getContext().getPackageName();
         PackageInfo info=getContext().getPackageManager().getPackageInfo(pkg,PackageManager.GET_SIGNING_CERTIFICATES);
@@ -46,6 +47,7 @@ public final class TrackProductionDevicePlugin extends Plugin {
         if(signers==null||signers.length!=1)throw new SecurityException();
         String digest=hex(MessageDigest.getInstance("SHA-256").digest(signers[0].toByteArray()));
         ProductionNativeDevicePolicy.requireInstalled(pkg,new String[]{digest});
+        return digest;
     }
     private synchronized KeyStore.PrivateKeyEntry entry(boolean create) throws Exception {
         requireInstalled();
@@ -86,6 +88,44 @@ public final class TrackProductionDevicePlugin extends Plugin {
             Signature signer=Signature.getInstance("SHA256withECDSA");signer.initSign(identity.getPrivateKey());signer.update(bytes);
             JSObject output=new JSObject();output.put("signature",b64(signer.sign()));call.resolve(output);
         }catch(Exception ignored){call.reject("Produktive Gerätesignatur nicht verfügbar.");}
+    }
+    private final AtomicBoolean ownerDialogOpen=new AtomicBoolean(false);
+    private byte[] ownerPayload(String project,String uid,String signedInUid,String deviceId,String nonce,long issued,long expires,KeyStore.PrivateKeyEntry identity) throws Exception {
+        String observed=b64(MessageDigest.getInstance("SHA-256").digest(identity.getCertificate().getPublicKey().getEncoded()));
+        return ProductionAdminProofPolicy.payload(getContext().getPackageName(),new String[]{requireInstalled()},project,uid,signedInUid,deviceId,observed,nonce,issued,expires,System.currentTimeMillis());
+    }
+    @PluginMethod public void confirmAndSign(PluginCall call){
+        if(!ownerDialogOpen.compareAndSet(false,true)){call.reject("Erstfreigabe bereits geöffnet.");return;}
+        final AtomicBoolean settled=new AtomicBoolean(false);
+        final Runnable reject=()->{if(settled.compareAndSet(false,true)){ownerDialogOpen.set(false);call.reject("Erstfreigabe nicht bestätigt.");}};
+        try{
+            if(!ProductionAdminProofPolicy.PACKAGE.equals(call.getString("appPackage")))throw new SecurityException();
+            final String project=call.getString("project"),uid=call.getString("uid"),signedInUid=call.getString("signedInUid"),deviceId=call.getString("deviceId"),nonce=call.getString("nonce");
+            final Long issued=call.getLong("issuedAt"),expires=call.getLong("expiresAt");
+            if(issued==null||expires==null)throw new SecurityException();
+            final byte[] payload=ownerPayload(project,uid,signedInUid,deviceId,nonce,issued,expires,entry(false));
+            if(getActivity()==null)throw new SecurityException();
+            getActivity().runOnUiThread(()->{
+                try{
+                    if(getActivity().isFinishing()||getActivity().isDestroyed())throw new SecurityException();
+                    AlertDialog dialog=new AlertDialog.Builder(getActivity()).setTitle("ZeroStock – Erstfreigabe")
+                        .setMessage("Erstelle nur dann einen Gerätenachweis, wenn du den ersten Administrator selbst einrichten möchtest. Der Nachweis vergibt noch keine Berechtigungen.\n\nKonto-ID: "+uid+"\nGerät: "+deviceId.substring(0,8))
+                        .setNegativeButton("Abbrechen",(d,w)->reject.run())
+                        .setPositiveButton("Nachweis bestätigen",(d,w)->{
+                            if(settled.get())return;
+                            try{
+                                KeyStore.PrivateKeyEntry identity=entry(false);
+                                byte[] fresh=ownerPayload(project,uid,signedInUid,deviceId,nonce,issued,expires,identity);
+                                if(!MessageDigest.isEqual(payload,fresh))throw new SecurityException();
+                                Signature signer=Signature.getInstance("SHA256withECDSA");signer.initSign(identity.getPrivateKey());signer.update(fresh);
+                                JSObject result=new JSObject();result.put("signature",b64(signer.sign()));result.put("publicKey",b64(identity.getCertificate().getPublicKey().getEncoded()));
+                                if(settled.compareAndSet(false,true)){ownerDialogOpen.set(false);call.resolve(result);}
+                            }catch(Exception ignored){reject.run();}
+                        }).create();
+                    dialog.setOnCancelListener(d->reject.run());dialog.setOnDismissListener(d->reject.run());dialog.show();
+                }catch(Exception ignored){reject.run();}
+            });
+        }catch(Exception ignored){reject.run();}
     }
     @PluginMethod public void clock(PluginCall call){
         try{requireInstalled();JSObject output=new JSObject();output.put("elapsed",SystemClock.elapsedRealtime());output.put("boot",Settings.Global.getInt(getContext().getContentResolver(),Settings.Global.BOOT_COUNT,-1));call.resolve(output);}

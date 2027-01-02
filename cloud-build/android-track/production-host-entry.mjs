@@ -9,6 +9,7 @@ import {createProductionSnapshotCache} from './production-snapshot-cache.mjs';
 import {createProductionOfflineLedger} from './production-offline-ledger.mjs';
 import {androidWarehouseSnapshotClient,androidWarehouseMovementClient} from './warehouse-sync.mjs';
 import {createProductionUserSetup} from './production-user-setup.mjs';
+import {createProductionOwnerSetup,attachProductionOwnerUI} from './production-owner-setup.mjs';
 import {SecureStorage} from '@aparajita/capacitor-secure-storage';
 const start=window.startZeroStockTrack;
 window.startZeroStockTrack=shell=>{
@@ -19,6 +20,10 @@ window.startZeroStockTrack=shell=>{
   const native=registerPlugin('TrackProductionDevice');
   const getAuth=()=>shell.state().firebase?.auth,getEpoch=shell.epoch;
   const clients=createProductionDeviceClients({getAuth,getEpoch,native});
+  const owner=createProductionOwnerSetup({getAuth,getEpoch,native,
+    sendVerification:user=>window.ZeroStockFirebaseNative.auth.sendEmailVerification(user),
+    reload:user=>window.ZeroStockFirebaseNative.auth.reload(user)});
+  window.zeroStockProductionOwnerUI=attachProductionOwnerUI({setup:owner,document,getEpoch,getAuth});
   window.zeroStockProductionUsers=clients.users;
   window.zeroStockProductionUserSetup=createProductionUserSetup({getAuth,getEpoch,canManage:()=>shell.state().productionDeviceApproved===true&&shell.state().user?.role==='admin',
     client:clients.users,storage:SecureStorage,createIdentity:async({email})=>{

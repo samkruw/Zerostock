@@ -148,6 +148,17 @@ let subscriptionRevision=0;`);
     result=insertOnce(result,'    await retryWebBookings();\n    if(!S.connected', '    if(!S.connected');
   }
   if(productionHostCheck){
+    result=insertOnce(result,'<div class="authError" id="gateLogoutError" role="status"></div>',`<details id="ownerSetup" class="authForm">
+      <summary>Erstadministrator einrichten</summary>
+      <p>Nur für die erste Einrichtung. Der Gerätenachweis allein erteilt keinen Zugriff.</p>
+      <button type="button" class="btn" id="ownerVerifyEmail">Bestätigungs-E-Mail senden</button>
+      <button type="button" class="btn" id="ownerReloadEmail">E-Mail-Bestätigung prüfen</button>
+      <button type="button" class="btn" id="ownerIdentity">Geräte-ID anzeigen</button>
+      <label>Einmalige Herausforderung der Lagerverwaltung<textarea id="ownerChallenge" rows="3" maxlength="2048" autocomplete="off" spellcheck="false"></textarea></label>
+      <button type="button" class="btn" id="ownerProof">Gerätenachweis bestätigen</button>
+      <label>Geräte-ID oder Nachweis zum Kopieren<textarea id="ownerOutput" rows="4" readonly spellcheck="false"></textarea></label>
+      <p id="ownerStatus" role="status"></p>
+      </details><div class="authError" id="gateLogoutError" role="status"></div>`);
     const replaceRange=(start,end,replacement)=>{
       if(result.split(start).length!==2||result.split(end).length!==2)throw Error('Unexpected production host anchor');
       const a=result.indexOf(start),b=result.indexOf(end,a+start.length);
@@ -335,7 +346,7 @@ function applyProductionHostProfile(user,profile,approved){
   S.user={uid:profile.uid,name:profile.name,role:profile.role,active:true};
   S.productionDeviceApproved=approved===true;S.transportOnline=true;S.connected=S.productionDeviceApproved;
   S.db=S.productionDeviceApproved?Object.freeze({protectedWarehouse:true}):null;S.offlineSession=false;
-  if(changed){unlock();show(profile.role==='customer'?'planner':'dashboard');subscribe();}
+  if(changed){window.zeroStockProductionOwnerUI?.reset();unlock();show(profile.role==='customer'?'planner':'dashboard');subscribe();}
   render();
   if(!S.productionDeviceApproved)hideProtectedWarehouse('denied');
 }
@@ -372,7 +383,7 @@ function subscribe(){clearSubs();
     result=insertOnce(result,'A=M.app,U=M.auth,R=M.database,app=A.initializeApp','A=M.app,U=M.auth,app=A.initializeApp');
     result=insertOnce(result,'S.firebase={...U,...R,app,auth};','S.firebase={...U,app,auth};');
     result=insertOnce(result,'sessionEpoch++;window.zeroStockTrackRefresh?.();profileRevision++;',
-      'sessionEpoch++;window.zeroStockProductionSession?.stop();window.zeroStockTrackRefresh?.();profileRevision++;');
+      'sessionEpoch++;window.zeroStockProductionOwnerUI?.reset();window.zeroStockProductionSession?.stop();window.zeroStockTrackRefresh?.();profileRevision++;');
     result=insertOnce(result,"await S.firebase.update(S.firebase.ref(S.db,`users/${uid}`),{role,updatedAt:Date.now()});",`const old=S.users.find(x=>x.id===uid);if(!old||!S.productionDeviceApproved||!window.zeroStockProductionUsers)throw Error('Freigegebenes Admin-Gerät erforderlich.');
       await window.zeroStockProductionUsers.update({uid,role,expectedRole:old.role,expectedActive:old.active});await refreshProtectedUsers();`);
     result=insertOnce(result,"await S.firebase.update(S.firebase.ref(S.db,`users/${uid}`),{active,updatedAt:Date.now()});",`if(!S.productionDeviceApproved||!window.zeroStockProductionUsers)throw Error('Freigegebenes Admin-Gerät erforderlich.');

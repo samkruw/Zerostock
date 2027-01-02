@@ -64,7 +64,24 @@ export function createRestTrackRepository(rtdb,{accessPilot=false,productionStat
 
 }
 
-export function createWorkerFirebase(env,{request=fetch,now=Date.now,production=false}={}){
+// Operator-only, one conditional root write; no retries after a conflict or
+// uncertain outcome. Never calls the normal repository or a public endpoint.
+export function createBlankProductionRepository(rtdb){
+  return {async transactBlank(work){
+    const current=await rtdb('warehouseV6',{method:'GET',headers:{'X-Firebase-ETag':'true'}});
+    const etag=current.headers.get('etag');if(!current.ok||!etag)fail(503,'Database unavailable');
+    const root=await boundedJson(current,1024);
+    if(root!==null&&(!root||typeof root!=='object'||Array.isArray(root)||Object.keys(root).length!==0))fail(409,'Production is not blank');
+    const body=JSON.stringify(work(root));if(!body||Buffer.byteLength(body)>16384)fail(400,'Invalid first admin state');
+    const response=await rtdb('warehouseV6',{method:'PUT',silent:true,headers:{'If-Match':etag,'Content-Type':'application/json'},body});
+    void response.body?.cancel().catch(()=>{});
+    if(response.status===412)fail(409,'Concurrent change; stop first admin');
+    if(!response.ok)fail(503,'Database unavailable; verify before retrying');
+    return {status:'approved'};
+  }};
+}
+export function createWorkerFirebase(env,{request=fetch,now=Date.now,production=false,operatorBootstrap=false}={}){
+  if(operatorBootstrap&&!production)throw Error('Operator bootstrap requires the pinned production target.');
   const {projectId,databaseURL}=production?productionServerConfiguration(env):pilotServerConfiguration(env);
   const acct=JSON.parse(env.TRACK_FIREBASE_SERVICE_ACCOUNT_JSON||'{}');
   if(acct.type!=='service_account'||acct.project_id!==projectId||
@@ -169,22 +186,24 @@ export function createWorkerFirebase(env,{request=fetch,now=Date.now,production=
     return http(databaseURL+path+'.json'+(params.size?'?'+params.toString():''),{method,headers:requestHeaders,body});
   }
 
-  const lookupProductionUser=async uid=>{
+  const readProductionAuthUser=async uid=>{
     if(!production||typeof uid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(uid))fail(403,'Account unavailable');
     const res=await http('https://identitytoolkit.googleapis.com/v1/projects/'+projectId+'/accounts:lookup',{
       method:'POST',headers:{Authorization:'Bearer '+await accessToken(identityScope),'Content-Type':'application/json'},body:JSON.stringify({localId:[uid]})});
     if(!res.ok)fail(503,'Account status unavailable');
     const users=(await boundedJson(res,128*1024)).users;
     if(!Array.isArray(users)||users.length!==1||users[0]?.localId!==uid||typeof users[0].email!=='string'||users[0].email.length>254||users[0].disabled===true)return null;
-    return {uid,email:users[0].email.trim().toLowerCase(),disabled:false};
+    return users[0];
   };
+  const lookupProductionUser=async uid=>{const row=await readProductionAuthUser(uid);return row?{uid,email:row.email.trim().toLowerCase(),disabled:false}:null;};
+  const lookupVerifiedProductionAccount=async uid=>{const row=await readProductionAuthUser(uid);return row&&row.emailVerified===true&&(row.disabled===undefined||row.disabled===false)?{project:projectId,uid,email:row.email.trim().toLowerCase(),disabled:false,emailVerified:true}:null;};
   const readOwnProfile=async uid=>{
     if(!production||typeof uid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(uid))fail(403,'Profile unavailable');
     const res=await rtdb('warehouseV6/users/'+encodeURIComponent(uid));
     if(!res.ok)fail(503,'Profile unavailable');
     return await boundedJson(res,32768);
   };
-  return {projectId,verifyIdToken,...(production?{verifyProductionAdminSession,readOwnProfile,lookupProductionUser}:{}),readProfile:async uid=>{
+  return {projectId,verifyIdToken,...(operatorBootstrap?{lookupVerifiedProductionAccount,firstAdminRepository:createBlankProductionRepository(rtdb)}:{}),...(production?{verifyProductionAdminSession,readOwnProfile,lookupProductionUser}:{}),readProfile:async uid=>{
     const res=await rtdb('users/'+encodeURIComponent(validId(uid)));
     if(!res.ok)fail(503,'Profile unavailable');
     const profile=await boundedJson(res,32768);
