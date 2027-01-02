@@ -1,7 +1,7 @@
 name: ZeroStock V6 signed test APK
 on:
   push:
-    branches: [test/v6-signed-candidate-approved]
+    branches: [test/v6-signed-owner-setup-approved]
     paths: [specs/v6-production-native-build/SIGNING-APPROVAL.json]
 permissions:
   contents: read
@@ -42,8 +42,8 @@ jobs:
       - name: Restore and compile test candidate
         env:
           ZEROSTOCK_SIGNED_TEST_APPROVAL: approved-test-only
-          ZEROSTOCK_VERSION_NAME: 6.0.0-candidate.81
-          ZEROSTOCK_VERSION_CODE: '81'
+          ZEROSTOCK_VERSION_NAME: 6.0.0-candidate.82
+          ZEROSTOCK_VERSION_CODE: '82'
           ZEROSTOCK_PRODUCTION_FIREBASE_CONFIG_JSON: ${{ secrets.ZEROSTOCK_PRODUCTION_FIREBASE_CONFIG_JSON }}
         run: |
           set -eu
@@ -85,7 +85,7 @@ jobs:
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           src="$RUNNER_TEMP/zerostock-signed-test/android/app/build/outputs/apk/release/app-release-unsigned.apk"
           mkdir -p "$RUNNER_TEMP/test-output"
-          out="$RUNNER_TEMP/test-output/ZeroStock-V6-TEST-81.apk"
+          out="$RUNNER_TEMP/test-output/ZeroStock-V6-TEST-82.apk"
           "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$out" "$src"
           "$tools/apksigner" verify --verbose --print-certs "$out" > "$RUNNER_TEMP/signed.signature"
           digest="$(sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: ([[:xdigit:]]{64})$/\2/p' "$RUNNER_TEMP/signed.signature" | sort -u)"
@@ -94,18 +94,18 @@ jobs:
           grep -Fxq 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/signed.signature"
           grep -Fxq 'Verified using v3 scheme (APK Signature Scheme v3): true' "$RUNNER_TEMP/signed.signature"
           "$tools/aapt" dump badging "$out" > "$RUNNER_TEMP/signed.badging"
-          grep -Fq "package: name='ch.zerogen.zerostock' versionCode='81' versionName='6.0.0-candidate.81'" "$RUNNER_TEMP/signed.badging"
+          grep -Fq "package: name='ch.zerogen.zerostock' versionCode='82' versionName='6.0.0-candidate.82'" "$RUNNER_TEMP/signed.badging"
           grep -Fq 'android.permission.INTERNET' "$RUNNER_TEMP/signed.badging"
           ! grep -Fq 'application-debuggable' "$RUNNER_TEMP/signed.badging"
           unzip -t "$out" >/dev/null
           unzip -p "$out" assets/public/CANDIDATE-ONLY.txt | grep -Fq 'Signed test APK candidate'
           ! unzip -l "$out" | grep -Eq 'SOURCE-ONLY.txt|native-updates.js|update-config.json'
           cd "$RUNNER_TEMP/test-output"
-          sha256sum ZeroStock-V6-TEST-81.apk > SHA256SUMS.txt
+          sha256sum ZeroStock-V6-TEST-82.apk > SHA256SUMS.txt
           echo 'Signature, package and test version passed. No releases or deployments.'
       - uses: actions/upload-artifact@v4
         with:
-          name: ZeroStock-V6-TEST-81
+          name: ZeroStock-V6-TEST-82
           path: ${{ runner.temp }}/test-output/
           retention-days: 2
           if-no-files-found: error
